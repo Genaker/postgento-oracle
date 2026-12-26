@@ -44,10 +44,11 @@ class SelectTest extends OracleTestCase
         $select = $this->from(self::TABLE, [
             'n' => new \Zend_Db_Expr("CASE WHEN p.store_id = 0 AND p.name <> 'p.sku' THEN 1 ELSE MAX(IFNULL(p.id, 0)) END"),
             'same' => new \Zend_Db_Expr('p.name || MIN(p.id)'),
+            'bare' => new \Zend_Db_Expr("CASE WHEN store_id = 1 AND 'price' <> name THEN MAX(id) END"),
         ])->group('p.name')->order('name');
         $this->assertStringContainsString("ANY_VALUE(p.store_id) = 0 AND p.name <> 'p.sku'", (string) $select);
         $this->db->update(self::TABLE, ['store_id' => 1]);
-        $this->assertSame([['n' => '6', 'same' => 'even2'], ['n' => '5', 'same' => 'odd1']], $this->db->fetchAll($select));
+        $this->assertSame([['n' => '6', 'same' => 'even2', 'bare' => '6'], ['n' => '5', 'same' => 'odd1', 'bare' => '5']], $this->db->fetchAll($select));
     }
 
     public function testFunctionsOfMysqlInTheText(): void
@@ -65,6 +66,56 @@ class SelectTest extends OracleTestCase
         $this->assertSame('2', $one("TIMESTAMPDIFF(DAY, TIMESTAMP '2026-01-01 10:00:00', TIMESTAMP '2026-01-04 09:00:00')"));
         $this->assertSame('1', $one('COUNT(*)', 'id = 1 AND created_at > UTC_TIMESTAMP() - INTERVAL 1 DAY'));
         $this->assertSame('0', $one('COUNT(*)', 'id = 1 AND created_at < UTC_TIMESTAMP() - INTERVAL 1 DAY'));
+    }
+
+    public function testAggregateWithoutGroups(): void
+    {
+        $inner = new \Zend_Db_Expr("(CASE WHEN (SELECT COUNT(*) FROM oc_price q WHERE q.product_id = p.id) = 0 THEN 0 ELSE 1 END)");
+        $this->assertCount(6, $this->db->fetchAll($this->from(self::TABLE, ['id', 'status' => $inner])));
+
+        $row = $this->db->fetchRow($this->from(self::TABLE, [new \Zend_Db_Expr('COUNT(*)'), 'status' => $inner, 'store_id']));
+        $this->assertSame(['6', '0'], [current($row), $row['status']]);
+        $numbered = $this->from(self::TABLE, ['id', 'n' => new \Zend_Db_Expr('COUNT(*) OVER (PARTITION BY name)')]);
+        $this->assertCount(6, $this->db->fetchAll($numbered));
+    }
+
+    public function testSortingOfGroupsByAnExpression(): void
+    {
+        $select = $this->from(self::TABLE, ['name', 'top' => new \Zend_Db_Expr('MAX(id)')])->group('name');
+        $order = fn (string $sql) => $this->db->fetchCol((clone $select)->order(new \Zend_Db_Expr($sql)));
+
+        $this->assertSame(['odd', 'even'], $order('p.store_id * 0, name DESC'));
+        $this->assertSame(['even', 'odd'], $order('top DESC'));
+        $this->assertSame(['even', 'odd'], $order('COALESCE(price, 0) * 0, MAX(p.id) DESC'));
+    }
+
+    public function testSortingByANameOfTwoTables(): void
+    {
+        $select = $this->from(self::TABLE, '*')->joinLeft(['o' => self::TABLE], 'o.id = 7 - p.id', []);
+        $ids = fn (\Magento\Framework\DB\Select $select) => implode(array_column($this->db->fetchAll($select), 'id'));
+
+        $this->assertSame('654321', $ids((clone $select)->order(new \Zend_Db_Expr('sku DESC'))));
+        $this->assertSame('123456', $ids((clone $select)->order('sku ASC')));
+        // The own column with the same name goes first
+        $select->columns(['sku' => new \Zend_Db_Expr('COALESCE(o.sku, p.sku)')]);
+        $this->assertSame('654', $ids((clone $select)->order('sku')->limit(3)));
+    }
+
+    public function testTextSearch(): void
+    {
+        $this->db->update(self::TABLE, ['name' => 'Anna 100%', 'body' => '{{block block_id="5"}} Blue'], ['id = ?' => 2]);
+        $this->db->update(self::TABLE, ['name' => 'Anna 1000', 'body' => '{{block block_id="55"}}'], ['id = ?' => 3]);
+        $find = fn (string $sql, string $text) => implode(
+            $this->db->fetchCol($this->from(self::TABLE, 'id')->where($sql, $text)->order('id'))
+        );
+
+        $this->assertSame('23', $find('MATCH(`p`.name,`p`.body) AGAINST(?)', 'anna'));
+        $this->assertSame('2', $find('MATCH(`p`.name,`p`.body) AGAINST(?)', 'blue ann'));
+        $this->assertSame('2', $find('MATCH(name) AGAINST(?)', '100%'));
+        $this->assertSame('2', $find('MATCH (sku, body) AGAINST (?)', 'block_id="5"'));
+        $this->assertSame('3', $find('MATCH (name) AGAINST (? IN BOOLEAN MODE)', '+1000 "word"'));
+        $this->assertSame('', $find('MATCH(name) AGAINST(?)', ' '));
+        $this->assertSame('', $find('MATCH(name) AGAINST(?)', "o'n"));
     }
 
     public function testRowsInALoop(): void

@@ -19,15 +19,20 @@ class OracleSelect extends Select
         $count = (int) $this->getPart(self::LIMIT_COUNT);
         $offset = (int) $this->getPart(self::LIMIT_OFFSET);
         $isForUpdate = (bool) $this->getPart(self::FOR_UPDATE);
-        $isGrouped = (bool) $this->getPart(self::GROUP);
-        if (!$count && !$offset && !$isForUpdate && !$isGrouped) {
+        $groupedColumns = new GroupedColumns();
+        $isGrouped = $groupedColumns->isGrouped($this);
+        $order = $isGrouped ? null : $this->clearOrder();
+        if (!$count && !$offset && !$isForUpdate && !$isGrouped && $order === null) {
             return parent::assemble();
         }
         $copy = clone $this;
         $copy->reset(self::LIMIT_COUNT)->reset(self::LIMIT_OFFSET);
         $copy->forUpdate(false);
         if ($isGrouped) {
-            (new GroupedColumns())->adjust($copy);
+            $groupedColumns->adjust($copy);
+        }
+        if ($order !== null) {
+            $copy->setOrderParts($order);
         }
         return $copy->assembleAsIs()
             . ($offset ? " OFFSET $offset ROWS" : '')
@@ -49,6 +54,53 @@ class OracleSelect extends Select
     public function setOrderParts(array $order): void
     {
         $this->_parts[self::ORDER] = $order;
+    }
+
+    /**
+     * Name the table in the sorting if two of them can have the column: MySQL takes the column of the result
+     *
+     * @return array|null Null if nothing is to be changed
+     */
+    private function clearOrder(): ?array
+    {
+        $order = $this->getPart(self::ORDER);
+        if (!$order || count($this->getPart(self::FROM)) < 2) {
+            return null;
+        }
+        $isChanged = false;
+        foreach ($order as &$item) {
+            [$value, $direction] = is_array($item) ? $item : [$item, null];
+            if (!preg_match('/^\s*["`]?(\w+)["`]?(?:\s+(asc|desc))?\s*$/i', (string) $value, $match)) {
+                continue;
+            }
+            $sql = $this->columnOfResult($match[1]);
+            if ($sql !== null) {
+                $item = [new \Zend_Db_Expr($sql), $direction ?? $match[2] ?? self::SQL_ASC];
+                $isChanged = true;
+            }
+        }
+        return $isChanged ? $order : null;
+    }
+
+    /**
+     * Get the SQL of a column that comes with "*", null if the name is clear
+     */
+    private function columnOfResult(string $name): ?string
+    {
+        $adapter = $this->getConnection();
+        $found = $own = null;
+        foreach ($this->getPart(self::COLUMNS) as [$table, $column, $alias]) {
+            if ($column === self::SQL_WILDCARD) {
+                $source = $this->getPart(self::FROM)[$table]['tableName'] ?? null;
+                if (is_string($source) && isset($adapter->describeTable($source)[$name])) {
+                    $found ??= $adapter->quoteIdentifier([$table, $name]);
+                }
+            } elseif (($alias ?? $column) === $name) {
+                $own = $column instanceof \Zend_Db_Expr ? (string) $column : $adapter->quoteIdentifier([$table, $column]);
+            }
+        }
+        // With only one of them Oracle knows the column by the name in the result.
+        return $found === null ? null : $own ?? $found;
     }
 
     /**

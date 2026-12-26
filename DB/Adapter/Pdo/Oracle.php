@@ -207,7 +207,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
                     return $this->query($corrected, $bind);
                 }
             }
-            if ($code === ExceptionMapper::NOT_A_NUMBER) {
+            if (in_array($code, ExceptionMapper::NOT_A_NUMBER, true)) {
                 [$corrected, $correctedBind] = $this->mixedComparison->correct($sql, $bind, $this->describeTable(...));
                 if ($corrected !== $sql || $correctedBind !== $bind) {
                     return $this->query($corrected, $correctedBind);

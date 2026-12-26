@@ -15,9 +15,39 @@ class GroupedColumns
     private const AGGREGATE = '/\b(?:COUNT|SUM|MIN|MAX|AVG|LISTAGG|ANY_VALUE|STDDEV\w*|VAR\w*|JSON_\w*AGG)\s*\(/i';
     /** Texts and whole aggregates stay as they are, then come the columns with a table */
     private const MIXED = '/\'(?:[^\']|\'\')*\''
-        . '|\b(?:COUNT|SUM|MIN|MAX|AVG|LISTAGG|ANY_VALUE|STDDEV\w*|VAR\w*|JSON_\w*AGG)\s*(\((?:[^()\']|\'(?:[^\']|\'\')*\'|(?1))*\))'
-        . '|(?<![\w."`:])(?<column>["`]?[a-z_]\w*["`]?\s*\.\s*["`]?\w+["`]?)(?!\s*\()/i';
+        . '|\b(?:COUNT|SUM|MIN|MAX|AVG|LISTAGG|ANY_VALUE|STDDEV\w*|VAR\w*|JSON_\w*AGG)\s*(\((?:[^()\']|\'(?:[^\']|\'\')*\'|(?1))*\))(?:\s*WITHIN\s+GROUP\s*(?1))?'
+        . '|(?<![\w."`:])(?:(?<column>["`]?[a-z_]\w*["`]?\s*\.\s*["`]?\w+["`]?)|["`]?(?<bare>[a-z_]\w*)["`]?)'
+        . '(?![\w"`]|\s*[(.])/i';
     private const CONSTANT = '/^\s*\(*\s*(?:-?\d+(?:\.\d+)?|\'(?:[^\']|\'\')*\'|NULL|chr\(0\))\s*\)*\s*$/i';
+
+    /** A select inside of an expression, and a function over a window: their aggregates do not group this select */
+    private const INNER = '/\(\s*SELECT\b(?:[^()\']|\'(?:[^\']|\'\')*\'|(\((?:[^()\']|\'(?:[^\']|\'\')*\'|(?1))*\)))*\)'
+        . '|\b\w+\s*(?1)\s*OVER\s*(?1)/i';
+
+    /**
+     * Whether the select makes groups: GROUP BY, or an aggregate beside other columns
+     */
+    public function isGrouped(OracleSelect $select): bool
+    {
+        if ($select->getPart(Select::GROUP)) {
+            return true;
+        }
+        $columns = $select->getPart(Select::COLUMNS);
+        if (count($columns) < 2) {
+            return false;
+        }
+        foreach ($columns as [, $column]) {
+            if ($column instanceof \Zend_Db_Expr && $this->hasAggregate((string) $column)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private function hasAggregate(string $sql): bool
+    {
+        return preg_match(self::AGGREGATE, $sql) && preg_match(self::AGGREGATE, (string) preg_replace(self::INNER, '', $sql));
+    }
 
     /**
      * Adjust the columns and the sorting
@@ -45,7 +75,8 @@ class GroupedColumns
             $sql = $this->sql($adapter, $table, $column);
             if (!$this->isAllowed($sql, $grouped, $name === null ? null : $adapter->quoteIdentifier([$name]))) {
                 $columns[$key] = [$table, new \Zend_Db_Expr("ANY_VALUE($sql)"), $name];
-            } elseif ($column instanceof \Zend_Db_Expr && ($mixed = $this->mixed($sql, $grouped)) !== $sql) {
+            } elseif ($column instanceof \Zend_Db_Expr && $this->hasAggregate($sql)
+                && ($mixed = $this->mixed($sql, $grouped, $select)) !== $sql) {
                 $columns[$key] = [$table, new \Zend_Db_Expr($mixed), $name];
             }
         }
@@ -58,6 +89,8 @@ class GroupedColumns
                 if (!in_array($sql, $aliases, true) && !$this->isAllowed($sql, $grouped, null)) {
                     $value = new \Zend_Db_Expr("ANY_VALUE($sql)");
                 }
+            } elseif ($value instanceof \Zend_Db_Expr) {
+                $value = new \Zend_Db_Expr($this->mixed((string) $value, $grouped, $select, $aliases));
             }
             $order[] = $direction === null ? $value : [$value, $direction];
         }
@@ -67,17 +100,25 @@ class GroupedColumns
     /**
      * Write ANY_VALUE for the columns that stand beside an aggregate in one expression
      */
-    private function mixed(string $sql, array $grouped): string
+    private function mixed(string $sql, array $grouped, Select $select, array $aliases = []): string
     {
-        if (!preg_match(self::AGGREGATE, $sql) || preg_match('/\b(?:select|over)\b/i', $sql)) {
+        if (preg_match('/\b(?:select|over)\b/i', $sql)) {
             return $sql;
         }
         $grouped = array_map($this->plain(...), $grouped);
+        $names = [];
+        foreach ($this->allColumns($select, '') as [, $name]) {
+            $names[$name] = true;
+        }
+        foreach (array_merge($grouped, array_map($this->plain(...), $aliases)) as $name) {
+            unset($names[ltrim((string) strrchr('.' . $name, '.'), '.')]);
+        }
         return (string) preg_replace_callback(
             self::MIXED,
-            fn (array $match): string => !isset($match['column']) || in_array($this->plain($match['column']), $grouped, true)
-                ? $match[0]
-                : "ANY_VALUE($match[0])",
+            fn (array $match): string => match (true) {
+                isset($match['column']) => !in_array($this->plain($match['column']), $grouped, true),
+                default => isset($match['bare'], $names[strtolower($match['bare'])]),
+            } ? "ANY_VALUE($match[0])" : $match[0],
             $sql,
             flags: PREG_UNMATCHED_AS_NULL
         );
@@ -96,7 +137,7 @@ class GroupedColumns
      */
     private function isAllowed(string $sql, array $grouped, ?string $alias): bool
     {
-        if (preg_match(self::AGGREGATE, $sql) || preg_match(self::CONSTANT, $sql)) {
+        if ($this->hasAggregate($sql) || preg_match(self::CONSTANT, $sql)) {
             return true;
         }
         $last = strrchr($sql, '.');

@@ -15,11 +15,18 @@ class MysqlFunctions
 
     private const CONDITION = '/[<>=]|\b(?:is|like|in|between|and|or|not|exists)\b/i';
 
+    private const TEXT_SEARCH = '/\bMATCH\s*\(([^()]*)\)\s*AGAINST\s*\(\s*(\'(?:[^\']|\'\')*\')(\s+(?:IN|WITH)\b[^)]*)?\s*\)/i';
+
     /**
      * Translate a query, the same text is returned if there is nothing to translate
      */
     public function translate(string $sql): string
     {
+        $sql = (string) preg_replace_callback(
+            self::TEXT_SEARCH,
+            fn (array $match): string => $this->search(explode(',', $match[1]), substr($match[2], 1, -1), $match[3] ?? ''),
+            $sql
+        );
         $from = 0;
         while (preg_match(self::CALL, $sql, $match, PREG_OFFSET_CAPTURE, $from)) {
             $start = $match[0][1];
@@ -39,6 +46,25 @@ class MysqlFunctions
             "interval '$1' $2",
             $sql
         );
+    }
+
+    /**
+     * Search words in columns. A part of a word is found too, and every word must be in one of the columns.
+     *
+     * With a mode (synonyms) one word is enough, and the signs of the mode are not searched.
+     */
+    private function search(array $columns, string $text, string $mode): string
+    {
+        $words = preg_split($mode === '' ? '/\s+/' : '/[\s+\-<>()~*"@]+/', $text, -1, PREG_SPLIT_NO_EMPTY);
+        $conditions = [];
+        foreach ($words as $word) {
+            $word = "'%" . addcslashes($word, '%_\\') . "%' ESCAPE '\\'";
+            $conditions[] = '(' . implode(
+                ' OR ',
+                array_map(static fn (string $column) => trim($column) . ' LIKE ' . $word, $columns)
+            ) . ')';
+        }
+        return $conditions ? '(' . implode($mode === '' ? ' AND ' : ' OR ', $conditions) . ')' : '(1 = 0)';
     }
 
     /**

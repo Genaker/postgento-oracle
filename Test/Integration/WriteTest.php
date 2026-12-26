@@ -189,6 +189,22 @@ class WriteTest extends OracleTestCase
         $this->assertSame('SKU-3000', $this->db->fetchOne($this->from(self::TABLE, 'sku')->where('id = ?', 3000)));
     }
 
+    public function testStockIsTakenWithCase(): void
+    {
+        $this->addProducts(3);
+        $this->db->update(self::TABLE, ['price' => 10]);
+        $changes = $this->db->getCaseSql('id', [1 => "price-'1'", 2 => "price-'2.5'"], 'price');
+        $this->db->update(self::TABLE, ['price' => $changes], ['id IN (?)' => ['1', '2'], 'store_id < ?' => '99']);
+        $this->db->query("UPDATE oc_product SET price = CASE id WHEN '3' THEN price-'4' ELSE price END WHERE (id IN ('3'))");
+        $this->db->query("UPDATE oc_product SET name = CASE sku WHEN 5 THEN 'no' WHEN 'SKU-3' THEN 'yes' END WHERE id = 3");
+
+        $this->assertSame(
+            ['1' => '9.0000', '2' => '7.5000', '3' => '6.0000'],
+            $this->db->fetchPairs($this->from(self::TABLE, ['id', 'price'])->order('id'))
+        );
+        $this->assertSame('yes', $this->db->fetchOne($this->from(self::TABLE, 'name')->where('id = 3')));
+    }
+
     public function testCommitWithAnOpenLongText(): void
     {
         $this->addProducts(2);

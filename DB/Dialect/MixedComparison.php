@@ -78,7 +78,32 @@ class MixedComparison
             $sql,
             flags: PREG_OFFSET_CAPTURE
         );
-        return [$sql, $changed];
+        return [$this->cases($sql, $types), $changed];
+    }
+
+    /**
+     * Correct CASE number WHEN 'text' THEN
+     */
+    private function cases(string $sql, array $types): string
+    {
+        $kind = null;
+        return (string) preg_replace_callback(
+            '/\bcase\s+(' . self::NAME . ')\s+(?=when\b)|\bcase\b|\bwhen\s+(\'(?:[^\']|\'\')*\'|-?\d+(?:\.\d+)?)(?=\s+then\b)/i',
+            function (array $match) use ($types, &$kind): string {
+                $value = $match[2] ?? null;
+                if ($value === null) {
+                    $kind = isset($match[1]) ? $this->columnKinds->of($match[1], $types) : null;
+                    return $match[0];
+                }
+                return 'WHEN ' . match (true) {
+                    $kind === ColumnKinds::NUMBER && $value[0] === "'" => $this->number(substr($value, 1, -1)),
+                    $kind === ColumnKinds::TEXT && $value[0] !== "'" => "'$value'",
+                    default => $value,
+                };
+            },
+            $sql,
+            flags: PREG_UNMATCHED_AS_NULL
+        );
     }
 
     /**
