@@ -3,15 +3,16 @@
 An adapter that lets Magento keep its data in Oracle Database 23ai or newer. It is a separate module: if Oracle is chosen
 in `env.php`, this module works; other databases are not touched.
 
-**State: early.** The adapter and its SQL work and are tested on a real Oracle. Magento is not installed on it yet:
-`setup:install` needs the declarative schema for Oracle, which is the next step.
+**State: early, only for tests.** `setup:install` runs to its end, and the shop works with Magento's sample data: storefront,
+cart, orders, admin, reports, import and export. Magento's own integration tests are the current step.
 
 | Step | State |
 |---|---|
 | Connection, queries, writing, tables, indexes, triggers | done, tested on Oracle 26ai Free |
 | Empty text and `NULL` | done |
-| `setup:install` (declarative schema) | next |
-| Indexers, catalog, cart, orders, admin | after that |
+| `setup:install`, `setup:upgrade` (declarative schema) | done, no differences to `db_schema.xml` in 360 tables |
+| Indexers, catalog, cart, orders, admin | done with 2,046 products of the sample data |
+| Magento's integration tests | in progress |
 
 ## How it works
 
@@ -27,6 +28,10 @@ in `env.php`, this module works; other databases are not touched.
 | Columns that are not in `GROUP BY` | `ANY_VALUE()` |
 | `NULL` many times in a unique key | An index with `CASE`, and a plain one for the search |
 | `ON UPDATE CURRENT_TIMESTAMP` | A trigger |
+| `IF`, `IFNULL`, `GROUP_CONCAT`, `MATCH ... AGAINST` and others in the text of a query | Translated, but only after Oracle refused the query |
+| A second index on the same columns, full text indexes | Oracle cannot have them: they are written down as an annotation of the table, and Magento sees them |
+| `GET_LOCK()`, `FIND_IN_SET()` | Functions of this module in the database |
+| Long texts in `DISTINCT`, `ORDER BY` and conditions | Compared by their first letters, returned in full |
 | Types that Oracle does not have | The original type is kept as an annotation of the column |
 
 ## Limits
@@ -35,11 +40,22 @@ in `env.php`, this module works; other databases are not touched.
   `mediumtext` and `longtext` are `CLOB` and have no such limit.
 - `CREATE`, `ALTER` and temporary tables close the open transaction, as Oracle always does.
 - Temporary tables are global temporary tables: two processes cannot create one with the same name at the same time.
-- Full text indexes are not created. The search stays in OpenSearch.
+- Full text indexes are not created: the search of the admin grids reads all rows with `LIKE`. The catalog search stays in
+  OpenSearch.
+- A text over 32,767 bytes cannot be in `GROUP BY`.
+- This module and the one for Postgres cannot be in the same shop yet.
 - Reports that read the tables directly see an empty text as `chr(0)`.
 
 - Magento writes many values into the SQL itself, and Oracle prepares such a query for each value again: about 1.7 ms for a
   row by its key, and 0.75 ms with a parameter. `cursor_sharing=force` did not change that.
+
+## Installation
+
+```bash
+bin/magento setup:install --db-engine=oracle --db-host=127.0.0.1:1521 --db-name=FREEPDB1 --db-user=magento ...
+```
+
+`db-name` is the name of the service.
 
 ## Settings
 
@@ -50,8 +66,8 @@ in `env.php`, this module works; other databases are not touched.
 ]]
 ```
 
-The user needs `create session, create table, create sequence, create trigger, create view` and space in its tablespace.
-PHP needs the extension `pdo_oci`.
+The user needs `create session, create table, create sequence, create trigger, create view, create procedure`, space in its
+tablespace, and for the locks `grant execute on sys.dbms_lock`. PHP needs the extension `pdo_oci`.
 
 ## Tests
 
