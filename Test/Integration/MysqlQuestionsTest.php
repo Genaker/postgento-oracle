@@ -57,6 +57,30 @@ class MysqlQuestionsTest extends OracleTestCase
         $this->assertSame('86461', $this->db->fetchOne("SELECT UNIX_TIMESTAMP('1970-01-02 00:01:01')"));
     }
 
+    public function testExpressionsWithoutBrackets(): void
+    {
+        $this->createProducts();
+        $this->db->insertMultiple(self::TABLE, [
+            ['sku' => 'media/Testing/a.jpg', 'name' => 'simple,virtual'],
+            ['sku' => 'media/testing/b.jpg', 'name' => 'bundle'],
+        ]);
+        $find = fn (string $where, $value = null): array => $this->db->fetchCol(
+            $this->from(self::TABLE, ['id'])->where($where, $value)->order('id')
+        );
+
+        $this->assertSame(['1'], $find('BINARY sku REGEXP ? ', '^media/Testing/[^\/]*$'));
+        $this->assertSame(['1', '2'], $find('sku REGEXP ?', '^media/Testing/[^\/]*$'));
+        $this->assertSame(['2'], $find('`sku` NOT REGEXP ?', 'a\.jpg$'));
+        $this->assertSame(['1'], $find("(`name` IS NULL) OR (FIND_IN_SET('simple', `name`) AND FIND_IN_SET('virtual', `name`))"));
+        $this->assertSame(['1'], $find("FIND_IN_SET('virtual', name) = 2"));
+        $this->assertSame(
+            ['1', '2'],
+            $this->db->fetchCol('SELECT `t1`.`id` FROM `' . self::TABLE . '` AS `t1` FORCE INDEX(PRIMARY) ORDER BY 1')
+        );
+        $rows = $this->db->query('EXPLAIN ' . $this->from(self::TABLE))->fetchAll();
+        $this->assertSame(2, (int) max(array_column($rows, 'rows')));
+    }
+
     public function testLocks(): void
     {
         $other = $this->connect();

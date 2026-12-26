@@ -28,7 +28,7 @@ class Functions
         'FIND_IN_SET' => '(item varchar2, list varchar2) return number deterministic is place number; begin'
             . " place := instr(',' || lower(list) || ',', ',' || lower(item) || ',');"
             . " return case when item is null or list is null then null when place = 0 or instr(item, ',') > 0 then 0"
-            . " else regexp_count(substr(list, 1, place - 1), ',') + 1 end; end;",
+            . " else regexp_count(substr(',' || list, 1, place), ',') end; end;",
     ];
 
     /**

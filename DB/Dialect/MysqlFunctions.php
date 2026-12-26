@@ -17,6 +17,16 @@ class MysqlFunctions
 
     private const TEXT_SEARCH = '/\bMATCH\s*\(([^()]*)\)\s*AGAINST\s*\(\s*(\'(?:[^\']|\'\')*\')(\s+(?:IN|WITH)\b[^)]*)?\s*\)/i';
 
+    /** A text, then what MySQL alone writes without the brackets of a function */
+    private const REGEXP = '/(\'(?:[^\']|\'\')*\')(*SKIP)(*FAIL)'
+        . '|(?<![\w."`])(?<binary>BINARY\s+)?(?<value>[\w."`]+)\s+(?<not>NOT\s+)?(?:REGEXP|RLIKE)\s+(?<pattern>\?|:\w+|(?1))/i';
+    private const INDEX_HINT = '/\'(?:[^\']|\'\')*\'(*SKIP)(*FAIL)|\b(?:FORCE|USE|IGNORE)\s+INDEX\s*\([^()]*\)/i';
+    /** Oracle has no AS between a table and its short name */
+    private const TABLE_AS = '/\'(?:[^\']|\'\')*\'(*SKIP)(*FAIL)|\b((?:FROM|JOIN)\s+[\w."`]+)\s+AS\s+(?=[\w"`])/i';
+    /** The number of FIND_IN_SET as a whole condition */
+    private const FOUND_IN_SET = '/\b(?:WHERE|AND|OR|NOT|ON|WHEN|HAVING)\b[\s(]*\bFIND_IN_SET\s*(\((?:[^()\']|\'(?:[^\']|\'\')*\'|(?1))*\))'
+        . '(?!\s*(?:[<>=!+*\/-]|IS\b|IN\b|BETWEEN\b))/i';
+
     /**
      * Translate a query, the same text is returned if there is nothing to translate
      */
@@ -27,6 +37,13 @@ class MysqlFunctions
             fn (array $match): string => $this->search(explode(',', $match[1]), substr($match[2], 1, -1), $match[3] ?? ''),
             $sql
         );
+        $sql = (string) preg_replace_callback(
+            self::REGEXP,
+            static fn (array $match): string => (trim($match['not']) === '' ? '' : 'NOT ')
+                . "REGEXP_LIKE($match[value], $match[pattern], '" . ($match['binary'] === '' ? 'i' : 'c') . "')",
+            $sql
+        );
+        $sql = (string) preg_replace([self::INDEX_HINT, self::TABLE_AS, self::FOUND_IN_SET], ['', '$1 ', '$0 > 0'], $sql);
         $from = 0;
         while (preg_match(self::CALL, $sql, $match, PREG_OFFSET_CAPTURE, $from)) {
             $start = $match[0][1];

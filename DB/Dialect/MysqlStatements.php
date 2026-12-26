@@ -11,7 +11,7 @@ class MysqlStatements
     /** Where createTrigger() leaves the text of the trigger as Magento wrote it */
     public const ORIGINAL = '/*MAGENTO*/';
 
-    private const POSSIBLE = '/^\s*(?:SET|SHOW|OPTIMIZE|ANALYZE)\s|^\s*SELECT\s+(?:@@|(?:CURRENT_USER|VERSION|DATABASE)\s*\()'
+    private const POSSIBLE = '/^\s*(?:SET|SHOW|OPTIMIZE|ANALYZE|EXPLAIN)\s|^\s*SELECT\s+(?:@@|(?:CURRENT_USER|VERSION|DATABASE)\s*\()'
         . '|\binformation_schema\b/i';
 
     private const TRIGGERS = <<<'SQL'
@@ -45,6 +45,8 @@ class MysqlStatements
             (bool) preg_match('/^SELECT\s+DATABASE\s*\(/i', $sql) => "select lower(sys_context('USERENV', 'SESSION_USER')) from dual",
             (bool) preg_match('/^SELECT\s+VERSION\s*\(/i', $sql)
                 => "select version_full from product_component_version where rownum = 1",
+            // Magento reads only how many rows a list has
+            (bool) preg_match('/^EXPLAIN\s+(SELECT\b.*)$/is', $sql, $match) => "select count(*) \"rows\" from ($match[1])",
             (bool) preg_match('/^SHOW\s+TRIGGERS\b/i', $sql) => 'select lower(trigger_name) "Trigger", table_name "Table"'
                 . ' from (' . self::TRIGGERS . ") where table_name like $like escape '\\'",
             (bool) preg_match('/^SHOW\s+CREATE\s+TRIGGER\s+[`"]?(\w+)/i', $sql, $match)
