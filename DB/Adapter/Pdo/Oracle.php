@@ -10,6 +10,7 @@ use Genaker\OracleCompat\DB\Connection\DdlCache;
 use Genaker\OracleCompat\DB\Connection\ExceptionMapper;
 use Genaker\OracleCompat\DB\Connection\Functions;
 use Genaker\OracleCompat\DB\Connection\Sequences;
+use Genaker\OracleCompat\DB\Dialect\AggregateWithSelect;
 use Genaker\OracleCompat\DB\Dialect\ColumnType;
 use Genaker\OracleCompat\DB\Dialect\EmptyText;
 use Genaker\OracleCompat\DB\Dialect\LongTexts;
@@ -90,6 +91,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         private readonly MixedComparison $mixedComparison,
         private readonly LongTexts $longTexts,
         private readonly MysqlFunctions $mysqlFunctions,
+        private readonly AggregateWithSelect $aggregateWithSelect,
         array $config = []
     ) {
         parent::__construct($config);
@@ -222,6 +224,12 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
             }
             if (in_array($code, ExceptionMapper::LONG_TEXT, true)) {
                 $corrected = $this->longTexts->correct($sql, $this->describeTable(...));
+                if ($corrected !== $sql) {
+                    return $this->query($corrected, $bind);
+                }
+            }
+            if ($code === ExceptionMapper::NOT_GROUPED) {
+                $corrected = $this->aggregateWithSelect->correct($sql);
                 if ($corrected !== $sql) {
                     return $this->query($corrected, $bind);
                 }

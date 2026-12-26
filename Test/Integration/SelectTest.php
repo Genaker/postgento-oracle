@@ -334,4 +334,16 @@ class SelectTest extends OracleTestCase
         $this->expectExceptionMessage('ORA-');
         $this->db->fetchCol($this->from(self::TABLE, 'body')->group('body'));
     }
+
+    /**
+     * As the index of catalog price rules counts its share of rows
+     */
+    public function testASelectBesideAnAggregate(): void
+    {
+        $share = new \Zend_Db_Expr(sprintf('COUNT(*) * 100.0 / NULLIF((SELECT COUNT(*) FROM "%s"), 0)', self::TABLE));
+
+        $select = $this->db->select()->from(self::TABLE, ['share' => $share]);
+        $this->assertSame(['share' => '100'], $this->db->fetchRow($select));
+        $this->assertSame('0', $this->db->fetchOne($select->where('store_id IN (?)', [100])));
+    }
 }

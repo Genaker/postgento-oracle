@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Genaker\OracleCompat\Test\Integration\Framework;
 
+use Genaker\OracleCompat\DB\Connection\ConnectionFactory;
 use Magento\TestFramework\Db\AbstractDb;
 
 /**
@@ -27,13 +28,7 @@ class Database extends AbstractDb
      */
     public function cleanup()
     {
-        $connection = new \PDO(
-            "oci:dbname=//{$this->_host}/{$this->_schema};charset=AL32UTF8",
-            $this->_user,
-            $this->_password,
-            [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION]
-        );
-        $connection->exec(self::CLEAR);
+        $this->connection()->exec(self::CLEAR);
     }
 
     /**
@@ -41,7 +36,7 @@ class Database extends AbstractDb
      */
     public function isDbDumpExists()
     {
-        return false;
+        return is_file($this->getSetupDbDumpFilename());
     }
 
     /**
@@ -49,7 +44,7 @@ class Database extends AbstractDb
      */
     public function storeDbDump()
     {
-        // TODO: keep the data after the installation, about 12 test classes want it back.
+        (new Dump($this->connection(), $this->getSetupDbDumpFilename()))->store();
     }
 
     /**
@@ -57,7 +52,7 @@ class Database extends AbstractDb
      */
     public function restoreFromDbDump()
     {
-        throw new \LogicException('There is no dump of Oracle');
+        (new Dump($this->connection(), $this->getSetupDbDumpFilename()))->restore();
     }
 
     /**
@@ -73,6 +68,16 @@ class Database extends AbstractDb
      */
     protected function getSetupDbDumpFilename()
     {
-        return $this->_varPath . '/setup_dump_oracle_' . $this->_user . '.sql';
+        return $this->_varPath . '/setup_dump_oracle_' . $this->_user . '.data';
+    }
+
+    private function connection(): \PDO
+    {
+        return (new ConnectionFactory())->connect([
+            'host' => $this->_host,
+            'dbname' => $this->_schema,
+            'username' => $this->_user,
+            'password' => $this->_password,
+        ]);
     }
 }

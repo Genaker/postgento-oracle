@@ -42,6 +42,9 @@ class ExceptionMapper
     /** An unknown function, or a query that cannot be read: it may have functions of MySQL */
     public const NOT_UNDERSTOOD = [904, 907, 909, 920, 923, 933, 936, 939, 2000, 30089, 30495, 3047, 3048, 3049, 3050];
 
+    /** A column or a select beside an aggregate */
+    public const NOT_GROUPED = 937;
+
     /** A long text (CLOB) is compared, sorted or grouped */
     public const LONG_TEXT = [932, 22848, 22849];
 

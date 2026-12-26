@@ -98,6 +98,7 @@ abstract class OracleTestCase extends TestCase
             new MixedComparison(new ColumnKinds()),
             new LongTexts(new ColumnKinds()),
             new MysqlFunctions(),
+            new \Genaker\OracleCompat\DB\Dialect\AggregateWithSelect(),
             [
                 'host' => getenv('ORACLE_HOST'),
                 'dbname' => getenv('ORACLE_SERVICE'),
