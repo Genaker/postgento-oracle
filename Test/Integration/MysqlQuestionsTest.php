@@ -46,6 +46,17 @@ class MysqlQuestionsTest extends OracleTestCase
         $this->assertSame(['Logged'], $this->db->fetchCol('select "name" from "oc_log"'));
     }
 
+    public function testStatusOfATableAndSeconds(): void
+    {
+        $this->createProducts();
+
+        $status = $this->db->fetchRow("SHOW TABLE STATUS LIKE '" . self::TABLE . "'");
+        $this->assertSame([self::TABLE, 'utf8mb4_general_ci'], [$status['Name'], $status['Collation']]);
+
+        $this->assertEqualsWithDelta(time(), (int) $this->db->fetchOne('SELECT UNIX_TIMESTAMP()'), 5);
+        $this->assertSame('86461', $this->db->fetchOne("SELECT UNIX_TIMESTAMP('1970-01-02 00:01:01')"));
+    }
+
     public function testLocks(): void
     {
         $other = $this->connect();

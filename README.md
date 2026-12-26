@@ -38,7 +38,7 @@ cart, orders, admin, reports, import and export. Magento's own integration tests
 
 - The database needs `MAX_STRING_SIZE=EXTENDED`: columns `text` are `varchar2(32767)`. A longer text gives an error;
   `mediumtext` and `longtext` are `CLOB` and have no such limit.
-- `CREATE`, `ALTER` and temporary tables close the open transaction, as Oracle always does.
+- `CREATE` and `ALTER` of a permanent table close the open transaction, as in MySQL. Temporary tables leave it open.
 - Temporary tables are global temporary tables: two processes cannot create one with the same name at the same time.
 - Full text indexes are not created: the search of the admin grids reads all rows with `LIKE`. The catalog search stays in
   OpenSearch.

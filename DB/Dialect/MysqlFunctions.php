@@ -11,7 +11,7 @@ namespace Genaker\OracleCompat\DB\Dialect;
 class MysqlFunctions
 {
     private const CALL = '/\'(?:[^\']|\'\')*\'(*SKIP)(*FAIL)'
-        . '|(?<![\w."`$])(IFNULL|IF|GROUP_CONCAT|CONCAT_WS|TIMESTAMPDIFF|UTC_TIMESTAMP)\s*\(/i';
+        . '|(?<![\w."`$])(IFNULL|IF|GROUP_CONCAT|CONCAT_WS|TIMESTAMPDIFF|UTC_TIMESTAMP|UNIX_TIMESTAMP)\s*\(/i';
 
     private const CONDITION = '/[<>=]|\b(?:is|like|in|between|and|or|not|exists)\b/i';
 
@@ -78,6 +78,7 @@ class MysqlFunctions
             $name === 'IF' && $count === 3 => 'CASE WHEN ' . $this->condition($arguments[0])
                 . " THEN $arguments[1] ELSE $arguments[2] END",
             $name === 'UTC_TIMESTAMP' => 'sys_extract_utc(systimestamp)',
+            $name === 'UNIX_TIMESTAMP' => $this->seconds($arguments[0] ?? ''),
             $name === 'TIMESTAMPDIFF' && $count === 3 => $this->difference(...$arguments),
             $name === 'CONCAT_WS' && $count > 1 => $this->joined($arguments),
             $name === 'GROUP_CONCAT' => $this->grouped(implode(', ', $arguments)),
@@ -102,6 +103,15 @@ class MysqlFunctions
         return $parts === null
             ? null
             : "trunc(round((($to + 0) - ($from + 0)) * 86400) / " . 86400 / $parts . ')';
+    }
+
+    /**
+     * Seconds since 1970. Magento keeps all times in UTC.
+     */
+    private function seconds(string $time): string
+    {
+        $time = $time === '' ? 'sys_extract_utc(systimestamp)' : "to_timestamp($time)";
+        return "round((($time + 0) - to_date('1970-01-01', 'YYYY-MM-DD')) * 86400)";
     }
 
     /**

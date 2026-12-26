@@ -21,6 +21,19 @@ class TableSql
     }
 
     /**
+     * Run a change of the structure without a commit of the open transaction
+     */
+    public function inOwnTransaction(string $sql): string
+    {
+        // One literal of PL/SQL has at most 32,767 bytes
+        $parts = array_map(
+            static fn (string $part): string => "to_clob('" . str_replace("'", "''", $part) . "')",
+            mb_str_split($sql, 4000)
+        );
+        return 'declare pragma autonomous_transaction; begin execute immediate ' . implode(' || ', $parts) . '; end;';
+    }
+
+    /**
      * Build all statements for a table
      *
      * @return string[]

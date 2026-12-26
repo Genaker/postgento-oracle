@@ -60,6 +60,10 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
     /** @var string|null The table of the latest INSERT */
     private ?string $lastTable = null;
     private bool $isOwnWrite = false;
+    /** Changes of temporary tables run in a transaction of their own */
+    private bool $isTransactionKept = false;
+    /** @var string[] Temporary tables to remove after the transaction */
+    private array $dropped = [];
     /** @var array<string, array<int, string>> SQL to run when the first one ends with an error, by its number */
     private array $otherSql = [];
     private ?SchemaListener $schemaListener = null;
@@ -289,6 +293,30 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
     }
 
     /**
+     * Work with a temporary table. MySQL leaves the open transaction as it is then, Oracle would commit it.
+     */
+    private function keepTransaction(callable $change): void
+    {
+        $before = $this->isTransactionKept;
+        $this->isTransactionKept = $this->transactionLevel > 0;
+        try {
+            $change();
+        } finally {
+            $this->isTransactionKept = $before;
+        }
+    }
+
+    /**
+     * Remove the temporary tables that were dropped while a transaction was open
+     */
+    private function removeDropped(): void
+    {
+        while ($this->transactionLevel === 0 && $this->dropped) {
+            $this->remove(array_pop($this->dropped));
+        }
+    }
+
+    /**
      * Change the structure. PDO would take ":new" in a trigger for a parameter, so nothing is prepared here.
      */
     private function ddl(string $sql, string $original = ''): void
@@ -296,6 +324,9 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         $this->_connect();
         [$sql] = $this->sqlText->prepare($sql);
         $sql = str_replace(MysqlStatements::ORIGINAL, '/*MAGENTO ' . $original . ' MAGENTO*/', $sql);
+        if ($this->isTransactionKept) {
+            $sql = $this->tableSql->inOwnTransaction($sql);
+        }
         $this->logger->startTimer();
         try {
             $this->_connection->exec($sql);
@@ -379,6 +410,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
             $this->logger->logStats(LoggerInterface::TYPE_TRANSACTION, 'COMMIT');
         }
         --$this->transactionLevel;
+        $this->removeDropped();
         return $this;
     }
 
@@ -399,6 +431,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
             $this->isRolledBack = true;
         }
         --$this->transactionLevel;
+        $this->removeDropped();
         return $this;
     }
 
@@ -815,7 +848,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
      */
     public function createTemporaryTable(Table $table)
     {
-        $this->create($this->tableSql->create($table, true));
+        $this->keepTransaction(fn () => $this->create($this->tableSql->create($table, true)));
         $this->resetDdlCache($table->getName());
         return $this->query('select 1 from dual');
     }
@@ -826,7 +859,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
     public function createTemporaryTableLike($temporaryTableName, $originTableName, $ifNotExists = false)
     {
         if (!$ifNotExists || !$this->isTableExists($temporaryTableName)) {
-            $this->copyStructure($originTableName, $temporaryTableName, true);
+            $this->keepTransaction(fn () => $this->copyStructure($originTableName, $temporaryTableName, true));
         }
         return $this->query('select 1 from dual');
     }
@@ -918,7 +951,15 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
             "select count(*) from user_tables where table_name = :of_table and temporary = 'Y'",
             ['of_table' => strtoupper($this->bareName($tableName))]
         );
-        if ($isTemporary) {
+        if ($isTemporary && $this->transactionLevel > 0) {
+            // Oracle does not drop a table that the open transaction uses, but gives it another name
+            $dropped = Name::unique('DROPPED');
+            $this->keepTransaction(fn () => $this->ddl(
+                'alter table ' . $this->table($tableName) . ' rename to ' . Name::quote($dropped)
+            ));
+            $this->dropped[] = $dropped;
+            $this->resetDdlCache($tableName);
+        } elseif ($isTemporary) {
             $this->remove($tableName);
         }
         return true;
@@ -2216,7 +2257,9 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         // Parameters are not allowed in CREATE TABLE.
         $source = $this->withValues((string) $select, $select->getBind());
         $table = Name::quote($name);
-        $this->ddl("create global temporary table $table on commit preserve rows as select * from ($source) where 1 = 0");
+        $this->keepTransaction(function () use ($table, $source) {
+            $this->ddl("create global temporary table $table on commit preserve rows as select * from ($source) where 1 = 0");
+        });
         $hint = '';
         foreach ($indexStatements as $statement) {
             // For example: PRIMARY KEY("id"), UNIQUE "UNQ_A"("a","b"), INDEX "A" USING HASH("a")
@@ -2224,7 +2267,8 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
                 throw new \InvalidArgumentException('Unknown index: ' . $statement);
             }
             $index = Name::quote(Name::unique('IDX_' . $name));
-            $this->ddl(sprintf('create %sindex %s on %s (%s)', $match[1] === '' ? '' : 'unique ', $index, $table, $match[2]));
+            $sql = sprintf('create %sindex %s on %s (%s)', $match[1] === '' ? '' : 'unique ', $index, $table, $match[2]);
+            $this->keepTransaction(fn () => $this->ddl($sql));
             if ($match[1] !== '' && $hint === '') {
                 // MySQL keeps one row for each key: CREATE TABLE ... IGNORE.
                 $hint = "/*+ IGNORE_ROW_ON_DUPKEY_INDEX($table, $index) */ ";

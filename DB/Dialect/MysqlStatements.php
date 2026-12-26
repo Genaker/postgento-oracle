@@ -58,6 +58,10 @@ class MysqlStatements
                 => 'select lower(column_name) "Field", lower(data_type) "Type",'
                 . " case when data_type in ('VARCHAR2', 'CLOB') then 'utf8mb4_general_ci' end \"Collation\" from user_tab_cols"
                 . " where table_name = '" . strtoupper($match[1]) . "' and lower(column_name) like $like escape '\\'",
+            (bool) preg_match('/^SHOW\s+TABLE\s+STATUS\b/i', $sql)
+                => 'select lower(table_name) "Name", \'innodb\' "Engine", num_rows "Rows",'
+                . ' \'utf8mb4_general_ci\' "Collation", \'\' "Comment" from user_tables'
+                . " where lower(table_name) like $like escape '\\'",
             (bool) preg_match('/^SHOW\s+TABLES\b/i', $sql)
                 => "select lower(table_name) from user_tables where lower(table_name) like $like escape '\\'",
             (bool) preg_match('/^SHOW\s+(?:SESSION\s+|GLOBAL\s+)?VARIABLES\b/i', $sql)

@@ -131,6 +131,47 @@ class TableTest extends OracleTestCase
         $this->assertTrue($this->db->isTableExists(self::TABLE));
     }
 
+    /**
+     * As in MySQL, work with temporary tables does not end the open transaction
+     */
+    public function testTemporaryTablesLeaveTheTransactionOpen(): void
+    {
+        $this->createProducts();
+        $this->addProducts();
+        $count = $this->db->fetchOne($this->from(self::TABLE, ['count(*)']));
+
+        $this->db->beginTransaction();
+        $this->db->delete(self::TABLE);
+        $this->db->insert(self::TABLE, ['sku' => 'only here', 'name' => "it's"]);
+        for ($i = 0; $i < 2; $i++) {
+            $this->db->createTemporaryTableFromSelect('oc_tmp', ['PRIMARY KEY("name")'], $this->from(self::TABLE, ['name']));
+            $this->assertSame(["it's"], $this->db->fetchCol('select "name" from "oc_tmp"'));
+            $this->db->dropTemporaryTable('oc_tmp');
+            $this->assertFalse($this->db->isTableExists('oc_tmp'));
+
+            $this->db->createTemporaryTableLike('oc_tmp', self::TABLE);
+            $this->db->insert('oc_tmp', ['sku' => 'copy']);
+            $this->assertSame('1', $this->db->lastInsertId('oc_tmp'));
+            $this->db->dropTemporaryTable('oc_tmp');
+
+            $table = $this->db->newTable('oc_tmp')
+                ->addColumn('id', Table::TYPE_INTEGER, null, ['identity' => true, 'primary' => true, 'nullable' => false])
+                ->addColumn('note', Table::TYPE_TEXT, 20, ['default' => "a'b"]);
+            $this->db->createTemporaryTable($table);
+            $this->db->insert('oc_tmp', ['id' => 5]);
+            $this->assertSame("a'b", $this->db->fetchOne('select "note" from "oc_tmp"'));
+            $this->db->dropTemporaryTable('oc_tmp');
+        }
+        $this->db->rollBack();
+
+        $this->assertSame($count, $this->db->fetchOne($this->from(self::TABLE, ['count(*)'])));
+        $this->assertSame(
+            '0',
+            $this->db->fetchOne("select count(*) from user_tables where table_name like 'DROPPED%'"),
+            'Dropped tables are removed after the transaction'
+        );
+    }
+
     public function testTriggerOfAChangelog(): void
     {
         $this->createProducts();
