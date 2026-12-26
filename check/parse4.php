@@ -1,0 +1,8 @@
+<?php $B=__DIR__.'/'; $db=new PDO('oci:dbname=//127.0.0.1:1522/FREEPDB1;charset=AL32UTF8','magento','magento',[PDO::ATTR_ERRMODE=>2]);
+foreach($db->query("select object_name o, object_type t from user_objects where object_type in ('TABLE') and object_name not like 'DR%'")->fetchAll(2) as $r) try{$db->exec("drop table \"{$r['O']}\" cascade constraints purge");}catch(PDOException $e){}
+$bad=0; foreach(json_decode(file_get_contents($B.'ddl.json'),1) as $d) try{$db->exec($d);}catch(PDOException $e){$bad++; echo substr($d,0,60),' ',substr($e->getMessage(),0,160),"\n";} echo "tables not made: $bad\n";
+$db->exec("alter session set nls_date_format='YYYY-MM-DD HH24:MI:SS' nls_timestamp_format='YYYY-MM-DD HH24:MI:SS'");
+$p=$db->prepare("declare c integer:=dbms_sql.open_cursor; begin begin dbms_sql.parse(c,:s,dbms_sql.native); exception when others then dbms_sql.close_cursor(c); raise; end; dbms_sql.close_cursor(c); end;");
+$ok=$okc=$all=$allc=0;$E=[];$X=[]; foreach(json_decode(file_get_contents($B.'corpus.json'),1) as $q){ $all++;$allc+=$q['c']; $s=$q['s']; $p->bindParam(':s',$s,PDO::PARAM_STR,strlen($s)+1);
+ try{$p->execute();$ok++;$okc+=$q['c'];}catch(PDOException $e){ preg_match('/ORA-\d+: [^\n]*/',$e->getMessage(),$m); $k=preg_replace(["/'[^']*'.*/",'/"[^"]*"\.?/'],['..','".."'],$m[0]??$e->getMessage());  $E[$k]=($E[$k]??0)+1; if(count($X[$k]??[])<3)$X[$k][]=[$m[0]??'',$q['s']]; } }
+printf("different queries: %d of %d are understood (%.0f%%); by calls %.0f%%\n",$ok,$all,100*$ok/$all,100*$okc/$allc); arsort($E); foreach($E as $k=>$n){printf("%4d  %s\n",$n,substr($k,0,150)); foreach($X[$k] as $z) echo '        ',substr($z[0],0,150),"\n        ",substr(preg_replace('/\s+/',' ',$z[1]),0,330),"\n";}
