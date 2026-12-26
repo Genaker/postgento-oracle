@@ -27,12 +27,27 @@ class Oracle extends \Zend_Db_Statement_Pdo
         $this->names = $names;
     }
 
+    /** Runs the corrected query and gives its statement, or null */
+    private ?\Closure $again = null;
+
+    /** @var array|null Rows that are read already and wait for fetch() */
+    private ?array $ready = null;
+
+    /**
+     * Set what to do if Oracle finds the error only while the rows are read
+     */
+    public function setAgain(\Closure $again): void
+    {
+        $this->again = $again;
+    }
+
     /**
      * Without an explicit length the driver takes only short values
      */
     public function _execute(?array $params = null)
     {
         $this->columns = null;
+        $this->ready = null;
         $values = [];
         foreach ($params ?? [] as $name => $value) {
             if ($value instanceof Parameter) {
@@ -63,7 +78,14 @@ class Oracle extends \Zend_Db_Statement_Pdo
      */
     public function fetch($style = null, $cursor = null, $offset = null)
     {
-        return $this->read(parent::fetch($style, $cursor, $offset));
+        if ($this->again === null && $this->ready === null) {
+            return $this->read(parent::fetch($style, $cursor, $offset));
+        }
+        // The error can come with any row, so all of them are read first, as the driver of MySQL does.
+        $this->ready ??= $this->fetchAll($style);
+        $row = current($this->ready);
+        next($this->ready);
+        return $row;
     }
 
     /**
@@ -71,13 +93,49 @@ class Oracle extends \Zend_Db_Statement_Pdo
      */
     public function fetchAll($style = null, $col = null)
     {
-        // One by one: the driver has one place for a long text, and the next row takes it.
+        if ($this->ready !== null) {
+            $rows = array_slice($this->ready, (int) key($this->ready), key($this->ready) === null ? 0 : null);
+            $this->ready = [];
+            return $rows;
+        }
+        try {
+            return $this->rows($style, $col);
+        } catch (\Zend_Db_Statement_Exception $e) {
+            if (!$this->start($e)) {
+                throw $e;
+            }
+            return $this->rows($style, $col);
+        }
+    }
+
+    /**
+     * Read all rows, one by one: the driver has one place for a long text, and the next row takes it
+     */
+    private function rows(mixed $style, mixed $col): array
+    {
         $isColumn = $style === \PDO::FETCH_COLUMN;
         $rows = [];
-        while (($row = $this->fetch($isColumn ? \PDO::FETCH_NUM : $style)) !== false) {
+        while (($row = $this->read(parent::fetch($isColumn ? \PDO::FETCH_NUM : $style))) !== false) {
             $rows[] = $isColumn ? $row[(int) $col] : $row;
         }
         return $rows;
+    }
+
+    /**
+     * Start again with the corrected query, if there is one
+     */
+    private function start(\Exception $e): bool
+    {
+        $again = $this->again;
+        $this->again = null;
+        $other = $again ? $again($e) : null;
+        if (!$other instanceof self) {
+            return false;
+        }
+        $this->_stmt = $other->_stmt;
+        $this->names = $other->names;
+        $this->columns = null;
+        return true;
     }
 
     /**

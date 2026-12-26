@@ -192,6 +192,9 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
             $result = parent::query($statement, $values);
             if ($result instanceof \Genaker\OracleCompat\DB\Statement\Oracle) {
                 $result->setNames($names);
+                if (stripos($sql, 'to_char(') !== false) {
+                    $result->setAgain(fn (\Exception $e) => $this->readLongTexts($e, $sql, $bind));
+                }
             }
         } catch (\Exception $e) {
             if ($this->_profiler instanceof Profiler) {
@@ -218,6 +221,10 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
                 if ($corrected !== $sql) {
                     return $this->query($corrected, $bind);
                 }
+            }
+            $result = $this->readLongTexts($e, $sql, $bind);
+            if ($result !== null) {
+                return $result;
             }
             $mapped = $this->exceptionMapper->map($e, $sql);
             $second = $this->otherSql[$sql][$code] ?? null;
@@ -1943,6 +1950,20 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         );
         $this->rememberOther($sql, ExceptionMapper::DUPLICATE, $this->rowsSql->merge($table, $once, $fields, $keys, $updates));
         return $sql;
+    }
+
+    /**
+     * Run a query again if a text was too long for it: the error can come with the first rows too
+     *
+     * @return \Zend_Db_Statement_Interface|null Null if there is nothing to correct
+     */
+    private function readLongTexts(\Exception $e, string $sql, array $bind)
+    {
+        if (!in_array($this->exceptionMapper->code($e), ExceptionMapper::TEXT_TOO_LONG, true)) {
+            return null;
+        }
+        $corrected = $this->longTexts->distinct($this->longTexts->widen($sql, $this->describeTable(...)));
+        return $corrected === $sql ? null : $this->query($corrected, $bind);
     }
 
     /**

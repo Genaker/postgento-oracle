@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Genaker\OracleCompat\DB;
 
+use Genaker\OracleCompat\DB\Dialect\DistinctOrder;
 use Genaker\OracleCompat\DB\Dialect\GroupedColumns;
 use Magento\Framework\DB\Select;
 
@@ -22,7 +23,9 @@ class OracleSelect extends Select
         $groupedColumns = new GroupedColumns();
         $isGrouped = $groupedColumns->isGrouped($this);
         $order = $isGrouped ? null : $this->clearOrder();
-        if (!$count && !$offset && !$isForUpdate && !$isGrouped && $order === null) {
+        if (!$count && !$offset && !$isForUpdate && !$isGrouped && $order === null
+            && !($this->getPart(self::DISTINCT) && $this->getPart(self::ORDER))
+        ) {
             return parent::assemble();
         }
         $copy = clone $this;
@@ -34,7 +37,7 @@ class OracleSelect extends Select
         if ($order !== null) {
             $copy->setOrderParts($order);
         }
-        return $copy->assembleAsIs()
+        return ((new DistinctOrder())->assemble($copy) ?? $copy->assembleAsIs())
             . ($offset ? " OFFSET $offset ROWS" : '')
             . ($count ? " FETCH NEXT $count ROWS ONLY" : '')
             . ($isForUpdate ? ' FOR UPDATE' : '');
@@ -106,7 +109,7 @@ class OracleSelect extends Select
     /**
      * Build the SQL without changes
      */
-    private function assembleAsIs(): string
+    public function assembleAsIs(): string
     {
         return (string) parent::assemble();
     }

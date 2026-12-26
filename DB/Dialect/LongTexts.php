@@ -7,7 +7,7 @@ namespace Genaker\OracleCompat\DB\Dialect;
  * Long texts (CLOB) in DISTINCT, GROUP BY, ORDER BY and comparisons.
  *
  * Oracle ends such a query with an error, and only then it is corrected. A text that is returned is never cut: a text
- * over 32,767 bytes in DISTINCT or GROUP BY stays an error. Conditions and sorting use the first 8,000 letters.
+ * over 32,767 bytes in GROUP BY stays an error. Conditions and sorting use the first 8,000 letters.
  */
 class LongTexts
 {
@@ -20,6 +20,9 @@ class LongTexts
     private const CLAUSES = [
         'select', 'distinct', 'from', 'where', 'on', 'having', 'group', 'order', 'set', 'union', 'using', 'join',
     ];
+
+    /** The end of a long text that was made short for a comparison */
+    private const SHORTENED = ') collate binary_ci';
 
     /** The clauses in which only the start of the text is needed */
     private const CONDITIONS = ['where', 'on', 'having', 'order'];
@@ -101,12 +104,75 @@ class LongTexts
     }
 
     /**
+     * DISTINCT for texts that are too long for it: they are the same if the length and the first 32,000 letters are
+     */
+    public function distinct(string $sql): string
+    {
+        $level = '(?:[^()\']|\'(?:[^\']|\'\')*\'|(\((?:[^()\']|\'(?:[^\']|\'\')*\'|(?1))*\)))';
+        if (!preg_match("/^\\s*select\\s+distinct\\s(?<columns>$level+?)\\s(?<from>from\\s.*)$/is", $sql, $match)
+            || !str_contains($match['columns'], self::SHORTENED)
+            || preg_match('/\b(?:order\s+by|group\s+by|union|fetch)\b/i', $match['from'])
+        ) {
+            return $sql;
+        }
+        preg_match_all("/(?:(?!,)$level)+/s", $match['columns'], $columns);
+        $names = $values = $keys = [];
+        foreach ($columns[0] as $column) {
+            if (!preg_match('/^\s*(?<value>.*?)(?:\s+as\s+"?(?<alias>\w+)"?)?\s*$/is', $column, $part)) {
+                return $sql;
+            }
+            $value = $part['value'];
+            $names[] = $name = '"' . ($part['alias'] ?? trim((string) strrchr('.' . $value, '.'), '."`')) . '"';
+            if (str_ends_with($value, self::SHORTENED)) {
+                $value = substr($value, strlen('to_char('), -strlen(self::SHORTENED));
+                $keys[] = "dbms_lob.getlength($value)";
+                foreach ([1, 8001, 16001, 24001] as $start) {
+                    $keys[] = "dbms_lob.substr($value, 8000, $start) collate binary_ci";
+                }
+            } else {
+                $keys[] = $value;
+            }
+            $values[] = "$value AS $name";
+        }
+        return 'SELECT ' . implode(', ', $names) . ' FROM (SELECT ' . implode(', ', $values)
+            . ', ROW_NUMBER() OVER (PARTITION BY ' . implode(', ', $keys) . ' ORDER BY NULL) AS "same_text" '
+            . $match['from'] . ') "texts" WHERE "same_text" = 1';
+    }
+
+    /**
+     * Read values as long texts where castToText() has made short ones: the values of attributes are read in this way
+     *
+     * @param callable $describe Gives the columns of a table, or an empty array
+     */
+    public function widen(string $sql, callable $describe): string
+    {
+        return (string) preg_replace_callback(
+            '/\bTO_CHAR\((["`]?(\w+)["`]?\.["`]?\w+["`]?)\)/',
+            function (array $match) use ($sql, $describe): string {
+                [$name, $offset] = $match[1];
+                // The parts of a UNION have the same alias for different tables
+                $from = '/\b(?:FROM|JOIN)\s+["`]?\w+["`]?\s+(?:AS\s+)?["`]?' . $match[2][0] . '["`]?/i';
+                if (!preg_match($from, $sql, $table, 0, $offset)) {
+                    return $match[0][0];
+                }
+                return match ($this->columnKinds->of($name, $this->columnKinds->read($table[0], $describe))) {
+                    ColumnKinds::LONG_TEXT => $name,
+                    ColumnKinds::TEXT => "to_clob($name collate using_nls_comp)",
+                    default => "to_clob(to_char($name))",
+                };
+            },
+            $sql,
+            flags: PREG_OFFSET_CAPTURE
+        );
+    }
+
+    /**
      * Get the text that Oracle can compare
      */
     private function text(string $name, string $clause, bool $isUnique): string
     {
         if ($isUnique && in_array($clause, ['select', 'group', 'order', 'having'], true)) {
-            return "to_char($name) collate binary_ci";
+            return "to_char($name" . self::SHORTENED;
         }
         return in_array($clause, self::CONDITIONS, true)
             ? "dbms_lob.substr($name, 8000, 1) collate binary_ci"

@@ -45,6 +45,9 @@ class ExceptionMapper
     /** A long text (CLOB) is compared, sorted or grouped */
     public const LONG_TEXT = [932, 22848, 22849];
 
+    /** TO_CHAR gets a text over 32,767 bytes */
+    public const TEXT_TOO_LONG = [22835, 64203];
+
     /** A text with a collation goes to a column with a long text */
     public const TEXT_TO_CLOB = 43912;
 

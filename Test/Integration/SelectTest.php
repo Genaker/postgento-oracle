@@ -118,6 +118,58 @@ class SelectTest extends OracleTestCase
         $this->assertSame('', $find('MATCH(name) AGAINST(?)', "o'n"));
     }
 
+    public function testVeryLongValueInAUnion(): void
+    {
+        $long = str_repeat('Довгий ', 6000);
+        $this->db->update(self::TABLE, ['body' => $long, 'name' => null], ['id = ?' => 1]);
+        $parts = [];
+        foreach (['name', 'body', 'store_id', 'created_at'] as $column) {
+            $parts[] = $this->from(self::TABLE, ['value' => $this->db->castToText('p.' . $column)])->where('p.id = 1');
+        }
+        $values = $this->db->fetchCol($this->db->select()->from(
+            ['u' => $this->db->select()->union($parts, \Magento\Framework\DB\Select::SQL_UNION_ALL)]
+        ));
+
+        $this->assertSame([null, $long, '1'], array_slice($values, 0, 3));
+        $this->db->insertMultiple(self::TABLE, array_map(
+            static fn (int $i) => ['sku' => 'N' . $i, 'name' => 'n', 'body' => 'short'],
+            range(1, 1500)
+        ));
+        $this->db->update(self::TABLE, ['body' => 'short'], ['id = ?' => 1]);
+        $last = $this->db->fetchOne('SELECT MAX(id) FROM oc_product');
+        $this->db->update(self::TABLE, ['body' => $long], ['id = ?' => $last]);
+        // Oracle reads the last row, and finds the long text, after it has given many others
+        $select = $this->from(self::TABLE, ['id', 'value' => $this->db->castToText('p.body')])->order('id');
+        $this->assertCount(1506, $all = $this->db->fetchAll($select));
+        $this->assertSame($long, end($all)['value']);
+        $statement = $this->db->query($select);
+        $this->assertSame('1', $statement->fetch()['id']);
+        $this->assertCount(1505, $statement->fetchAll());
+        $this->assertFalse($statement->fetch());
+        $joined = $this->from(self::TABLE, [])->joinLeft(['q' => self::TABLE], 'q.id = p.id', ['v' => $this->db->castToText('q.body')])
+            ->columns(['n' => $this->db->castToText('p.name')])->where('p.id = ?', $last);
+        $this->assertSame([['v' => $long, 'n' => 'n']], $this->db->fetchAll($joined));
+        $this->assertCount(1506, $this->db->fetchPairs($select));
+        $this->assertCount(1506, $this->db->fetchAssoc($select));
+
+        $this->assertMatchesRegularExpression('/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/', $values[3]);
+    }
+
+    public function testDistinctSortedByAnotherColumn(): void
+    {
+        $select = $this->from(self::TABLE, 'name')->distinct();
+
+        $this->assertSame(['odd', 'even'], $this->db->fetchCol((clone $select)->order('p.id')));
+        $this->assertSame(['even', 'odd'], $this->db->fetchCol((clone $select)->order('name ASC')));
+        $this->assertSame(['odd'], $this->db->fetchCol((clone $select)->order(['p.id ASC', 'p.name DESC'])->limit(1)));
+        $rows = $this->db->fetchAll(
+            (clone $select)->columns(['N' => new \Zend_Db_Expr('COUNT(*)')])->group('p.name')->order('p.sku DESC')
+        );
+        $this->assertCount(2, $rows);
+        $this->assertSame(['name', 'N'], array_keys($rows[0]));
+        $this->assertSame('2', $this->db->fetchOne($this->db->select()->from((clone $select)->order('p.id'), 'COUNT(*)')));
+    }
+
     public function testRowsInALoop(): void
     {
         $this->db->update(self::TABLE, ['body' => new \Zend_Db_Expr("'text ' || id")]);
@@ -271,7 +323,15 @@ class SelectTest extends OracleTestCase
 
         $this->db->update(self::TABLE, ['body' => str_repeat($long, 2)], ['id = ?' => 6]);
         $this->assertSame([30000], $lengths($this->db->fetchCol($this->from(self::TABLE, 'body')->where('id = 6')->order('body'))));
-        $this->expectExceptionMessage('ORA-64203');
-        $this->db->fetchCol($this->from(self::TABLE, 'body')->distinct());
+
+        $this->db->update(self::TABLE, ['body' => str_repeat($long, 2) . 'x'], ['id = ?' => 5]);
+        $this->db->update(self::TABLE, ['body' => str_repeat($long, 2)], ['id = ?' => 4]);
+        $texts = $lengths($this->db->fetchCol($this->from(self::TABLE, ['b' => 'body', 'kind' => new \Zend_Db_Expr("COALESCE('a', 'b')")])
+            ->distinct()->where('id > ?', 3)));
+        sort($texts);
+        $this->assertSame([30000, 30001], $texts);
+
+        $this->expectExceptionMessage('ORA-');
+        $this->db->fetchCol($this->from(self::TABLE, 'body')->group('body'));
     }
 }

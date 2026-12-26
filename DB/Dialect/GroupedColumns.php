@@ -12,10 +12,10 @@ use Magento\Framework\DB\Select;
  */
 class GroupedColumns
 {
-    private const AGGREGATE = '/\b(?:COUNT|SUM|MIN|MAX|AVG|LISTAGG|ANY_VALUE|STDDEV\w*|VAR\w*|JSON_\w*AGG)\s*\(/i';
+    private const AGGREGATE = '/\b(?:COUNT|SUM|MIN|MAX|AVG|LISTAGG|GROUP_CONCAT|ANY_VALUE|STDDEV\w*|VAR\w*|JSON_\w*AGG)\s*\(/i';
     /** Texts and whole aggregates stay as they are, then come the columns with a table */
     private const MIXED = '/\'(?:[^\']|\'\')*\''
-        . '|\b(?:COUNT|SUM|MIN|MAX|AVG|LISTAGG|ANY_VALUE|STDDEV\w*|VAR\w*|JSON_\w*AGG)\s*(\((?:[^()\']|\'(?:[^\']|\'\')*\'|(?1))*\))(?:\s*WITHIN\s+GROUP\s*(?1))?'
+        . '|\b(?:COUNT|SUM|MIN|MAX|AVG|LISTAGG|GROUP_CONCAT|ANY_VALUE|STDDEV\w*|VAR\w*|JSON_\w*AGG)\s*(\((?:[^()\']|\'(?:[^\']|\'\')*\'|(?1))*\))(?:\s*WITHIN\s+GROUP\s*(?1))?'
         . '|(?<![\w."`:])(?:(?<column>["`]?[a-z_]\w*["`]?\s*\.\s*["`]?\w+["`]?)|["`]?(?<bare>[a-z_]\w*)["`]?)'
         . '(?![\w"`]|\s*[(.])/i';
     private const CONSTANT = '/^\s*\(*\s*(?:-?\d+(?:\.\d+)?|\'(?:[^\']|\'\')*\'|NULL|chr\(0\))\s*\)*\s*$/i';
@@ -137,7 +137,7 @@ class GroupedColumns
      */
     private function isAllowed(string $sql, array $grouped, ?string $alias): bool
     {
-        if ($this->hasAggregate($sql) || preg_match(self::CONSTANT, $sql)) {
+        if ($this->hasAggregate($sql) || preg_match(self::CONSTANT, $sql) || preg_match('/\)\s*OVER\s*\(/i', $sql)) {
             return true;
         }
         $last = strrchr($sql, '.');
