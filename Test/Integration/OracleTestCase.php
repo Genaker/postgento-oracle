@@ -8,8 +8,10 @@ use Genaker\OracleCompat\DB\Connection\BindCoercer;
 use Genaker\OracleCompat\DB\Connection\ConnectionFactory;
 use Genaker\OracleCompat\DB\Connection\DdlCache;
 use Genaker\OracleCompat\DB\Connection\ExceptionMapper;
+use Genaker\OracleCompat\DB\Connection\Functions;
 use Genaker\OracleCompat\DB\Connection\Sequences;
 use Genaker\OracleCompat\DB\Dialect\ColumnType;
+use Genaker\OracleCompat\DB\Dialect\MysqlStatements;
 use Genaker\OracleCompat\DB\Dialect\RowsSql;
 use Genaker\OracleCompat\DB\Dialect\SelectWriteSql;
 use Genaker\OracleCompat\DB\Dialect\SqlExpressions;
@@ -87,6 +89,8 @@ abstract class OracleTestCase extends TestCase
             new SqlExpressions(),
             new SelectWriteSql(),
             new SqlText(),
+            new MysqlStatements(),
+            new Functions(),
             [
                 'host' => getenv('ORACLE_HOST'),
                 'dbname' => getenv('ORACLE_SERVICE'),

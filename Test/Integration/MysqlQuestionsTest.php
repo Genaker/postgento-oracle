@@ -1,0 +1,99 @@
+<?php
+declare(strict_types=1);
+
+namespace Genaker\OracleCompat\Test\Integration;
+
+use Genaker\OracleCompat\DB\Connection\Functions;
+use Magento\Framework\DB\Ddl\Table;
+use Magento\Framework\DB\Ddl\Trigger;
+
+/**
+ * SQL that Magento writes for MySQL alone: SHOW, information_schema, locks
+ */
+class MysqlQuestionsTest extends OracleTestCase
+{
+    private const TRIGGER = 'oc_trg_after_insert';
+    private const BODY = 'INSERT IGNORE INTO "oc_log" ("name") VALUES (NEW."name");';
+
+    public function testATriggerIsReadAsItWasWritten(): void
+    {
+        $this->createTrigger();
+
+        $triggers = $this->db->fetchAssoc(
+            $this->db->select()
+                ->from(['information_schema.TRIGGERS'], ['TRIGGER_NAME', 'ACTION_STATEMENT', 'EVENT_OBJECT_TABLE', 'DEFINER'])
+                ->where('TRIGGER_SCHEMA = ?', 'any')
+        );
+        $this->assertSame(self::BODY, $triggers[self::TRIGGER]['ACTION_STATEMENT']);
+        $this->assertSame(self::TABLE, $triggers[self::TRIGGER]['EVENT_OBJECT_TABLE']);
+        $this->assertSame($this->db->fetchOne('SELECT CURRENT_USER()'), $triggers[self::TRIGGER]['DEFINER']);
+        // The trigger for "on update" is not one of Magento.
+        $this->assertCount(1, $triggers);
+    }
+
+    public function testATriggerIsRestoredFromItsText(): void
+    {
+        $this->createTrigger();
+
+        $list = $this->db->query("SHOW TRIGGERS LIKE '" . self::TABLE . "'")->fetchAll();
+        $this->assertSame([self::TRIGGER], array_column($list, 'Trigger'));
+        $create = $this->db->query('SHOW CREATE TRIGGER ' . self::TRIGGER)->fetch()['SQL Original Statement'];
+        $this->db->query('DROP TRIGGER IF EXISTS ' . self::TRIGGER);
+        $this->assertSame([], $this->db->query("SHOW TRIGGERS LIKE '" . self::TABLE . "'")->fetchAll());
+        $this->db->multiQuery($create);
+
+        $this->db->insert(self::TABLE, ['sku' => 'x', 'name' => 'Logged']);
+        $this->assertSame(['Logged'], $this->db->fetchCol('select "name" from "oc_log"'));
+    }
+
+    public function testLocks(): void
+    {
+        $other = $this->connect();
+        (new Functions())->createAll($this->db->getConnection());
+
+        $this->assertSame('1', $this->db->fetchOne('SELECT GET_LOCK(?, ?);', ['oc_lock', 0]));
+        $this->assertSame('1', $this->db->fetchOne('SELECT GET_LOCK(?, ?);', ['oc_lock', 0]), 'The same connection again');
+        $this->assertSame('0', $other->fetchOne('SELECT GET_LOCK(?, ?);', ['oc_lock', 0]));
+        $this->assertNotNull($other->fetchOne('SELECT IS_USED_LOCK(?);', ['oc_lock']));
+        $this->assertSame('1', $this->db->fetchOne('SELECT RELEASE_LOCK(?);', ['oc_lock']));
+        $this->assertNull($other->fetchOne('SELECT IS_USED_LOCK(?);', ['oc_lock']));
+        $this->assertSame('1', $other->fetchOne('SELECT GET_LOCK(?, ?);', ['oc_lock', 0]));
+        $other->closeConnection();
+    }
+
+    public function testFunctionsAreCreatedWhenTheyAreMissing(): void
+    {
+        $this->db->getConnection()->exec('drop function if exists find_in_set');
+
+        $this->assertSame('2', $this->db->fetchOne("select FIND_IN_SET('b', 'a,B,c')"));
+        $this->assertSame('0', $this->db->fetchOne("select FIND_IN_SET('d', 'a,b,c')"));
+    }
+
+    public function testShortTextIsCopiedToALongOne(): void
+    {
+        $this->createProducts();
+        $this->addProducts();
+        $this->db->createTable(
+            $this->db->newTable('oc_long')
+                ->addColumn('sku', Table::TYPE_TEXT, 64, ['nullable' => false, 'primary' => true])
+                ->addColumn('body', Table::TYPE_TEXT, '2M', [])
+        );
+        $select = $this->from(self::TABLE, ['sku', 'name']);
+
+        $this->db->query($this->db->insertFromSelect($select, 'oc_long', ['sku', 'body']));
+        $this->db->update(self::TABLE, ['name' => 'new']);
+        $this->db->query($this->db->insertFromSelect($select, 'oc_long', ['sku', 'body'], 1));
+
+        $this->assertSame(['new', 'new', 'new'], $this->db->fetchCol('select "body" from "oc_long"'));
+    }
+
+    private function createTrigger(): void
+    {
+        $this->createProducts();
+        $this->db->createTable($this->db->newTable('oc_log')->addColumn('name', Table::TYPE_TEXT, 255, []));
+        $this->db->createTrigger(
+            (new Trigger())->setName(self::TRIGGER)->setTime('AFTER')->setEvent('INSERT')->setTable(self::TABLE)
+                ->addStatement(self::BODY)
+        );
+    }
+}

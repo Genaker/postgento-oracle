@@ -1,0 +1,27 @@
+<?xml version="1.0"?>
+<!-- Every class here works as Magento's own one when the shop is not on Oracle. -->
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="urn:magento:framework:ObjectManager/etc/config.xsd">
+    <preference for="Magento\Framework\App\ResourceConnection\ConnectionFactory"
+                type="Genaker\OracleCompat\DB\ConnectionFactory"/>
+    <preference for="Magento\Framework\Model\ResourceModel\Type\Db\ConnectionFactory"
+                type="Genaker\OracleCompat\DB\ConnectionFactory"/>
+    <preference for="Magento\Framework\DB\Platform\Quote" type="Genaker\OracleCompat\DB\EngineQuote"/>
+    <preference for="Magento\Framework\DB\SelectFactory" type="Genaker\OracleCompat\DB\SelectFactory"/>
+    <preference for="Magento\Framework\DB\Adapter\SqlVersionProvider"
+                type="Genaker\OracleCompat\DB\SqlVersionProvider"/>
+    <preference for="Magento\Framework\DB\Ddl\Sequence" type="Genaker\OracleCompat\DB\Ddl\Sequence"/>
+    <preference for="Magento\Framework\Setup\Declaration\Schema\Db\DbSchemaWriterInterface"
+                type="Genaker\OracleCompat\DB\Setup\DbSchemaWriter"/>
+    <preference for="Magento\Framework\Setup\Declaration\Schema\Db\DbSchemaReaderInterface"
+                type="Genaker\OracleCompat\DB\Setup\DbSchemaReader"/>
+    <preference for="Magento\Framework\Setup\Declaration\Schema\Db\DefinitionAggregator"
+                type="Genaker\OracleCompat\DB\Setup\DefinitionAggregator"/>
+    <preference for="Magento\Framework\Setup\Declaration\Schema\Comparator"
+                type="Genaker\OracleCompat\DB\Setup\Comparator"/>
+    <preference for="Magento\AsynchronousOperations\Model\BulkStatus\CalculatedStatusSql"
+                type="Genaker\OracleCompat\Compat\AsynchronousOperations\CalculatedStatusSql"/>
+    <type name="Magento\Framework\Setup\Declaration\Schema\Diff\TableDiff">
+        <plugin name="oraclecompat_declared_names" type="Genaker\OracleCompat\Compat\Setup\UseDeclaredNames"/>
+    </type>
+</config>

@@ -16,6 +16,7 @@ class ColumnType
 
     /** What one text column can hold; longer texts need a CLOB, which cannot be compared, sorted or grouped */
     public const MAX_TEXT = 32767;
+    public const MAX_LENGTH = 8191;
 
     private const NUMBERS = [
         'boolean' => 1, 'tinyint' => 3, 'smallint' => 5, 'mediumint' => 7, 'int' => 10, 'integer' => 10, 'bigint' => 20,
@@ -47,7 +48,7 @@ class ColumnType
                 Table::TYPE_NUMERIC => 'decimal',
                 default => $type,
             },
-            'LENGTH' => in_array($type, ['varchar', 'varbinary', 'char'], true) ? (int) ($length ?: 255) : null,
+            'LENGTH' => in_array($type, ['varchar', 'varbinary', 'char', 'binary'], true) ? (int) ($length ?: 255) : null,
             'PRECISION' => $type === 'decimal' || $type === 'numeric' ? (int) ($precision ?? 10) : null,
             'SCALE' => $type === 'decimal' || $type === 'numeric' ? (int) ($scale ?? 0) : null,
             'UNSIGNED' => !empty($options['UNSIGNED']),
@@ -71,7 +72,7 @@ class ColumnType
             $type === 'float', $type === 'double', $type === 'real' => 'NUMBER',
             $type === 'date' => 'DATE',
             $type === 'timestamp', $type === 'datetime' => 'timestamp(0)',
-            $type === 'varchar', $type === 'char' => 'varchar2(' . min($column['LENGTH'], 8191) . ' char) collate binary_ci',
+            $type === 'varchar', $type === 'char' => 'varchar2(' . min($column['LENGTH'], self::MAX_LENGTH) . ' char) collate binary_ci',
             $type === 'text' => 'varchar2(' . self::MAX_TEXT . ') collate binary_ci',
             $type === 'mediumtext', $type === 'longtext', $type === 'json' => 'clob',
             $type === 'varbinary', $type === 'binary' => 'raw(' . min($column['LENGTH'], self::MAX_TEXT) . ')',

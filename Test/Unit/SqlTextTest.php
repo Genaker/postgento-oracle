@@ -31,7 +31,7 @@ class SqlTextTest extends TestCase
                 ['date' => 1, ':unused' => 2], [':p_date' => 1],
             ],
             'positions stay' => ['a = ? and "b" = ?', 'a = ? and "B" = ?', [1, ''], [1, '']],
-            'reserved column' => ['e.level > 1 and size(x) > date', 'e."LEVEL" > 1 and size(x) > "DATE"'],
+            'reserved column' => ['e.level > 1 and size(x) > date', '"E"."LEVEL" > 1 and size(x) > "DATE"'],
             'text is not touched' => ["'\"a\" level :x'", "'\"a\" level :x'", ['x' => 1], []],
         ];
     }

@@ -17,8 +17,8 @@ class SqlText
     private const RESERVED_COLUMNS = '/^(?:access|comment|date|file|increment|initial|level|mode|number|option|resource'
         . '|session|share|size|start|uid|user)$/';
 
-    private const TOKENS = '/(?<text>\'[^\']*+(?:\'\'[^\']*+)*+\')|"(?<name>[^"]*+)"|(?<![:\w]):(?<parameter>\w+)'
-        . '|(?<![\w$#:])(?<word>[a-zA-Z_][\w$#]*+)(?<call>\s*\()?/';
+    private const TOKENS = '/(?<text>\'[^\']*+(?:\'\'[^\']*+)*+\')|(?:"(?=[^"]*+")|`(?=[^`]*+`))(?<name>[^"`]*+)["`]|(?<![:\w]):(?<parameter>\w+)'
+        . '|(?<![\w$#:])(?<word>[a-zA-Z_][\w$#]*+)(?<call>\s*\()?(?<dot>\.)?/';
 
     /**
      * Prepare the query
@@ -52,6 +52,10 @@ class SqlText
                 }
                 if ($match['name'] !== null) {
                     return Name::quote($name);
+                }
+                if ($match['dot'] !== null) {
+                    // An alias can be any word, "values" for example.
+                    return Name::quote($name) . '.';
                 }
                 return $match['call'] === null && preg_match(self::RESERVED_COLUMNS, $name) ? Name::quote($name) : $match[0];
             },

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Genaker\OracleCompat\DB;
 
+use Genaker\OracleCompat\DB\Adapter\Pdo\Oracle;
 use Magento\Framework\DB\Adapter\AdapterInterface;
 
 /**
@@ -15,6 +16,8 @@ class SelectFactory extends \Magento\Framework\DB\SelectFactory
      */
     public function create(AdapterInterface $adapter)
     {
-        return new OracleSelect($adapter, $this->selectRenderer, $this->parts);
+        return $adapter instanceof Oracle
+            ? new OracleSelect($adapter, $this->selectRenderer, $this->parts)
+            : parent::create($adapter);
     }
 }

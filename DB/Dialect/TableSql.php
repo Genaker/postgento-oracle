@@ -13,6 +13,8 @@ class TableSql
 {
     /** A column that Magento gave no default, though MySQL fills it with 0 or an empty text */
     public const IMPLICIT = 'implicit';
+    /** The beginning of annotations of a table with indexes that it does not really have */
+    public const DECLARED = 'INDEX:';
 
     public function __construct(private readonly ColumnType $types)
     {
@@ -42,14 +44,20 @@ class TableSql
     /**
      * Build all statements for a table from descriptions of its columns
      */
-    public function createFrom(string $name, array $columns, array $indexes, array $foreignKeys, bool $isTemporary): array
-    {
+    public function createFrom(
+        string $name,
+        array $columns,
+        array $indexes,
+        array $foreignKeys,
+        bool $isTemporary,
+        int $start = 1
+    ): array {
         $before = $parts = $primary = [];
         foreach ($columns as $column) {
             $sequence = null;
             if ($column['IDENTITY']) {
                 $sequence = Name::unique('SEQ_' . $name);
-                $before[] = 'create sequence ' . Name::quote($sequence);
+                $before[] = 'create sequence ' . Name::quote($sequence) . ($start > 1 ? ' start with ' . $start : '');
             }
             if ($column['PRIMARY']) {
                 $primary[(int) $column['PRIMARY_POSITION']][] = $column['COLUMN_NAME'];
@@ -57,8 +65,14 @@ class TableSql
             $parts[] = Name::quote($column['COLUMN_NAME']) . ' ' . $this->column($column, $sequence);
         }
         ksort($primary);
+        $primary = array_merge(...$primary);
+        // Unique keys come first: a plain index on the same columns is not created then, see index().
+        usort($indexes, fn (array $first, array $second) => $this->position($first[2]) <=> $this->position($second[2]));
+        if ($indexes && $indexes[0][2] === AdapterInterface::INDEX_TYPE_PRIMARY) {
+            $primary = array_shift($indexes)[1];
+        }
         if ($primary) {
-            $parts[] = $this->primaryKey(array_merge(...$primary));
+            $parts[] = $this->primaryKey($primary);
         }
         foreach ($foreignKeys as $key) {
             $parts[] = $this->foreignKey(
@@ -78,8 +92,10 @@ class TableSql
         );
         $nullable = array_column($columns, 'NULLABLE', 'COLUMN_NAME');
         $after = [];
+        $present = [$primary];
         foreach ($indexes as [$indexName, $indexColumns, $type]) {
-            array_push($after, ...$this->index($name, $indexName, $indexColumns, $type, $nullable));
+            array_push($after, ...$this->index($name, $indexName, $indexColumns, $type, $nullable, $present));
+            $present[] = $type === AdapterInterface::INDEX_TYPE_FULLTEXT ? [] : $indexColumns;
         }
         return [...$before, $create, ...$after];
     }
@@ -143,15 +159,51 @@ class TableSql
     }
 
     /**
+     * The order in which indexes are created
+     */
+    private function position(string $type): int
+    {
+        $order = [AdapterInterface::INDEX_TYPE_PRIMARY, AdapterInterface::INDEX_TYPE_UNIQUE];
+        $position = array_search($type, $order, true);
+        return $position === false ? count($order) : $position;
+    }
+
+    /**
+     * Forget an index that was only written down
+     */
+    public function forgetIndex(string $table, string $name): string
+    {
+        return sprintf('alter table %s annotations (drop %s)', Name::quote($table), Name::quote(self::DECLARED . $name));
+    }
+
+    /**
      * Build an index. The names of the columns are kept as an annotation: Oracle hides them behind expressions.
      *
      * In MySQL (1, NULL) can be in a unique key many times, in Oracle once. So the other columns of a key are taken
      * only when no column is NULL, and a plain index stays for the search.
+     *
+     * Oracle takes no second index on the same columns, and there are no fulltext indexes yet. Such an index is only
+     * written down as an annotation of the table, so that Magento does not add it again at every setup:upgrade.
+     *
+     * @param array $present The columns of the indexes that the table has already
      */
-    public function index(string $table, string $name, array $columns, string $type, array $nullable): array
-    {
-        if ($type === AdapterInterface::INDEX_TYPE_FULLTEXT) {
-            return [];
+    public function index(
+        string $table,
+        string $name,
+        array $columns,
+        string $type,
+        array $nullable,
+        array $present = []
+    ): array {
+        $isPresent = in_array($columns, $present, true);
+        if ($type === AdapterInterface::INDEX_TYPE_FULLTEXT || ($isPresent && $type !== AdapterInterface::INDEX_TYPE_UNIQUE)) {
+            return [sprintf(
+                "alter table %s annotations (add or replace %s '%s:%s')",
+                Name::quote($table),
+                Name::quote(self::DECLARED . $name),
+                $type,
+                implode(',', $columns)
+            )];
         }
         $sql = "create %sindex %s on %s (%s) annotations (%s '%s')";
         $isUnique = $type === AdapterInterface::INDEX_TYPE_UNIQUE;
@@ -159,7 +211,10 @@ class TableSql
         $statements = [];
         $expressions = $this->names($columns);
         if ($isUnique && $empty && count($columns) > 1) {
-            $statements[] = sprintf($sql, '', Name::quote(Name::unique($name)), Name::quote($table), $expressions, 'MAGENTO_SEARCH', '1');
+            if (!$isPresent) {
+                $search = Name::quote(Name::unique($name));
+                $statements[] = sprintf($sql, '', $search, Name::quote($table), $expressions, 'MAGENTO_SEARCH', '1');
+            }
             $condition = implode(' and ', array_map(static fn (string $column) => Name::quote($column) . ' is not null', $empty));
             $expressions = implode(', ', array_map(
                 static fn (string $column) => "case when $condition then " . Name::quote($column) . ' end',

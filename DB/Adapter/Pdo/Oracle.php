@@ -8,9 +8,11 @@ use Genaker\OracleCompat\DB\Connection\BindCoercer;
 use Genaker\OracleCompat\DB\Connection\ConnectionFactory;
 use Genaker\OracleCompat\DB\Connection\DdlCache;
 use Genaker\OracleCompat\DB\Connection\ExceptionMapper;
+use Genaker\OracleCompat\DB\Connection\Functions;
 use Genaker\OracleCompat\DB\Connection\Sequences;
 use Genaker\OracleCompat\DB\Dialect\ColumnType;
 use Genaker\OracleCompat\DB\Dialect\EmptyText;
+use Genaker\OracleCompat\DB\Dialect\MysqlStatements;
 use Genaker\OracleCompat\DB\Dialect\Name;
 use Genaker\OracleCompat\DB\Dialect\RowsSql;
 use Genaker\OracleCompat\DB\Dialect\SelectWriteSql;
@@ -55,8 +57,8 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
     /** @var string|null The table of the latest INSERT */
     private ?string $lastTable = null;
     private bool $isOwnWrite = false;
-    /** @var array<string, string> SQL to run when the first one meets a repeated key */
-    private array $forRepeatedKeys = [];
+    /** @var array<string, array<int, string>> SQL to run when the first one ends with an error, by its number */
+    private array $otherSql = [];
     private ?SchemaListener $schemaListener = null;
     private ?QueryGenerator $queryGenerator = null;
 
@@ -76,6 +78,8 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         private readonly SqlExpressions $expressions,
         private readonly SelectWriteSql $selectWriteSql,
         private readonly SqlText $sqlText,
+        private readonly MysqlStatements $mysqlStatements,
+        private readonly Functions $functions,
         array $config = []
     ) {
         parent::__construct($config);
@@ -161,6 +165,13 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         }
         $bind = is_array($bind) ? $bind : [$bind];
         $sql = (string) $sql;
+        if (preg_match('/^\s*(?:create|drop)\s+t/i', $sql) && $this->changedAsInMysql($sql)) {
+            $sql = 'select 1 from dual';
+        }
+        $sql = $this->mysqlStatements->translate($sql);
+        if (preg_match('/^\s*(?:select|insert|update|delete)\b.*;\s*$/is', $sql)) {
+            $sql = rtrim($sql, "; \n\r\t");
+        }
         [$statement, $values, $names] = $this->sqlText->prepare($sql, $bind);
         $isOwnWrite = $this->isOwnWrite;
         $this->isOwnWrite = false;
@@ -175,9 +186,12 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
             if ($this->_profiler instanceof Profiler) {
                 $this->_profiler->queryEndLast();
             }
-            $mapped = $this->exceptionMapper->map($e);
-            $second = $this->forRepeatedKeys[$sql] ?? null;
-            if ($mapped instanceof DuplicateException && $second !== null) {
+            if ($this->functions->createMissing($this->_connection, $e->getMessage())) {
+                return $this->query($sql, $bind);
+            }
+            $mapped = $this->exceptionMapper->map($e, $sql);
+            $second = $this->otherSql[$sql][$this->exceptionMapper->code($e)] ?? null;
+            if ($second !== null) {
                 return $this->query($second, $bind);
             }
             throw $mapped;
@@ -188,6 +202,29 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
             $this->afterWrite(strtolower($match[1]), $sql);
         }
         return $result;
+    }
+
+    /**
+     * Restore a trigger or drop a table that Magento wrote in SQL by itself
+     */
+    private function changedAsInMysql(string $sql): bool
+    {
+        if (preg_match('/^\s*drop\s+table\s+(?:if\s+exists\s+)?[`"]?(\w+)[`"]?[\s;]*$/i', $sql, $match)) {
+            $this->dropTable($match[1]);
+            return true;
+        }
+        if (!preg_match(
+            '/^\s*create\s+trigger\s+[`"]?(\w+)[`"]?\s+(before|after)\s+(insert|update|delete)\s+on\s+[`"]?(\w+)[`"]?'
+            . '\s+for\s+each\s+row\s+begin\s(.*)\send[\s;]*$/is',
+            $sql,
+            $match
+        )) {
+            return false;
+        }
+        [, $name, $time, $event, $table, $body] = $match;
+        $trigger = (new Trigger())->setName($name)->setTime(strtoupper($time))->setEvent(strtoupper($event))->setTable($table);
+        $this->createTrigger($trigger->addStatement(trim($body)));
+        return true;
     }
 
     /**
@@ -217,10 +254,11 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
     /**
      * Change the structure. PDO would take ":new" in a trigger for a parameter, so nothing is prepared here.
      */
-    private function ddl(string $sql): void
+    private function ddl(string $sql, string $original = ''): void
     {
         $this->_connect();
         [$sql] = $this->sqlText->prepare($sql);
+        $sql = str_replace(MysqlStatements::ORIGINAL, '/*MAGENTO ' . $original . ' MAGENTO*/', $sql);
         $this->logger->startTimer();
         try {
             $this->_connection->exec($sql);
@@ -572,6 +610,85 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         return $this->query('select 1 from dual');
     }
 
+    // Tables of db_schema.xml, for DB\Setup\DbSchemaWriter
+
+    /**
+     * Create a table
+     *
+     * @param array $elements Columns, indexes and keys as DB\Setup\ElementData describes them
+     */
+    public function createDeclaredTable(string $table, array $elements): void
+    {
+        $columns = array_values(array_filter($elements, static fn (array $element) => isset($element['DATA_TYPE'])));
+        $this->create($this->tableSql->createFrom(
+            $table,
+            $columns,
+            array_values(array_filter($elements, 'array_is_list')),
+            array_filter($elements, static fn (array $element) => isset($element['FK_NAME'])),
+            false
+        ));
+        foreach ($columns as $column) {
+            $this->setUpdatedAutomatically($table, $column['COLUMN_NAME'], $column['ON_UPDATE'], false);
+        }
+        $this->resetDdlCache($table);
+    }
+
+    /**
+     * Add a column
+     */
+    public function addDeclaredColumn(string $table, array $column): void
+    {
+        if (!$this->tableColumnExists($table, $column['COLUMN_NAME'])) {
+            $this->appendColumn($table, $column['COLUMN_NAME'], $column);
+            $this->setUpdatedAutomatically($table, $column['COLUMN_NAME'], $column['ON_UPDATE'], false);
+            $this->resetDdlCache($table);
+        }
+    }
+
+    /**
+     * Change a column
+     */
+    public function modifyDeclaredColumn(string $table, array $column): void
+    {
+        $name = $column['COLUMN_NAME'];
+        $isUpdated = $this->describeTable($table)[$name]['ON_UPDATE'];
+        $this->redefineColumn($table, $name, $column);
+        $this->setUpdatedAutomatically($table, $name, $column['ON_UPDATE'], $isUpdated);
+        $this->resetDdlCache($table);
+    }
+
+    /**
+     * Let the next id come after the ones in the table
+     */
+    public function resetIdentity(string $table): void
+    {
+        $this->resetDdlCache($table);
+        $column = $this->identity($table);
+        if ($column) {
+            $last = $this->fetchOne(sprintf('select max(%s) from %s', Name::quote($column['COLUMN_NAME']), Name::quote($table)));
+            $this->sequences->moveAfter($this->_connection, $column['SEQUENCE'], (int) $last);
+        }
+    }
+
+    /**
+     * Add or drop the trigger for ON UPDATE CURRENT_TIMESTAMP
+     */
+    private function setUpdatedAutomatically(string $table, string $column, bool $isWanted, bool $isPresent): void
+    {
+        if ($isWanted && !$isPresent) {
+            $this->ddl($this->tableSql->updatedAutomatically($table, $column));
+        } elseif ($isPresent && !$isWanted) {
+            foreach ($this->fetchCol(
+                'select trigger_name from user_triggers where table_name = :of_table',
+                ['of_table' => strtoupper($table)]
+            ) as $trigger) {
+                if (Name::original($trigger) === strtoupper('TRG_ON_UPDATE_' . $column)) {
+                    $this->ddl('drop trigger ' . Name::quote($trigger));
+                }
+            }
+        }
+    }
+
     /**
      * Create a table. If it cannot be created, its sequence must not stay behind.
      */
@@ -580,17 +697,62 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         $sequences = [];
         foreach ($statements as $sql) {
             try {
-                $this->ddl($sql);
+                $this->ddlWithForeignKey($sql);
             } catch (\Exception $e) {
                 array_map(fn (string $name) => $this->ddl('drop sequence if exists ' . $name), $sequences);
                 throw $e;
             }
-            if (preg_match('/^create sequence (.+)$/', $sql, $match)) {
+            if (preg_match('/^create sequence (\S+)/', $sql, $match)) {
                 $sequences[] = $match[1];
             } elseif (preg_match('/^create (?:global temporary )?table /', $sql)) {
                 $sequences = [];
             }
         }
+    }
+
+    /**
+     * Run SQL with a foreign key. It can go to a unique key, which must be a constraint in Oracle and not only an index.
+     */
+    private function ddlWithForeignKey(string $sql): void
+    {
+        try {
+            $this->ddl($sql);
+            return;
+        } catch (\Exception $e) {
+            if ($this->exceptionMapper->code($e) !== ExceptionMapper::NO_REFERENCED_KEY
+                || !preg_match_all('/ references "([^"]+)" \("([^"]+)"\)/', $sql, $matches, PREG_SET_ORDER)
+            ) {
+                throw $e;
+            }
+        }
+        foreach ($matches as [, $table, $column]) {
+            foreach ($this->getIndexList(strtolower($table)) as $index) {
+                if ($index['INDEX_TYPE'] === AdapterInterface::INDEX_TYPE_UNIQUE
+                    && $index['COLUMNS_LIST'] === [strtolower($column)]
+                    && !$this->uniqueConstraint($index['RELATION_NAME'])
+                ) {
+                    $this->ddl(sprintf(
+                        'alter table %s add constraint %s unique (%s) using index %s',
+                        Name::quote($table),
+                        Name::quote(Name::unique($index['KEY_NAME'])),
+                        Name::quote($column),
+                        Name::quote($index['RELATION_NAME'])
+                    ));
+                }
+            }
+        }
+        $this->ddl($sql);
+    }
+
+    /**
+     * Get the name of the unique constraint that uses an index
+     */
+    private function uniqueConstraint(string $index): ?string
+    {
+        return $this->fetchOne(
+            "select constraint_name from user_constraints where constraint_type = 'U' and index_name = :of_index",
+            ['of_index' => $index]
+        ) ?: null;
     }
 
     /**
@@ -807,13 +969,22 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         if ($this->tableColumnExists($tableName, $columnName)) {
             return true;
         }
+        if (is_array($definition) && empty(array_change_key_case($definition, CASE_UPPER)['COMMENT'])) {
+            throw new \Zend_Db_Exception('Impossible to create a column without comment.');
+        }
+        $this->appendColumn($tableName, $columnName, $definition);
+        return true;
+    }
+
+    /**
+     * Add a column that is not there yet
+     */
+    private function appendColumn(string $tableName, string $columnName, array|string $definition): void
+    {
         $primary = '';
         $sql = $definition;
         if (is_array($definition)) {
             $definition = array_change_key_case($definition, CASE_UPPER);
-            if (empty($definition['COMMENT'])) {
-                throw new \Zend_Db_Exception('Impossible to create a column without comment.');
-            }
             $column = $this->types->fromDdl($definition);
             $sequence = null;
             if ($column['IDENTITY']) {
@@ -830,7 +1001,6 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
             is_array($definition) ? $definition['DEFAULT'] ?? null : null
         );
         $this->resetDdlCache($tableName);
-        return true;
     }
 
     /**
@@ -848,6 +1018,8 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
             }
         }
         $indexes = $this->getIndexList($tableName);
+        uasort($indexes, static fn (array $first, array $second) => ($first['RELATION_NAME'] !== null)
+            <=> ($second['RELATION_NAME'] !== null));
         $present = [];
         foreach ($indexes as $index) {
             if (!in_array($columnName, $index['COLUMNS_LIST'], true)) {
@@ -905,7 +1077,15 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
             ));
             $this->resetDdlCache($tableName);
             foreach ($affected as $index) {
-                if ($index['INDEX_TYPE'] !== AdapterInterface::INDEX_TYPE_PRIMARY) {
+                if ($index['RELATION_NAME'] === null) {
+                    $this->ddl(sprintf(
+                        "alter table %s annotations (replace %s '%s:%s')",
+                        $this->table($tableName),
+                        Name::quote(TableSql::DECLARED . $index['KEY_NAME']),
+                        $index['INDEX_TYPE'],
+                        implode(',', str_replace($oldColumnName, $newColumnName, $index['COLUMNS_LIST']))
+                    ));
+                } elseif ($index['INDEX_TYPE'] !== AdapterInterface::INDEX_TYPE_PRIMARY) {
                     $this->ddl(sprintf(
                         "alter index %s annotations (replace %s '%s')",
                         Name::quote($index['RELATION_NAME']),
@@ -976,10 +1156,17 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
     private function redefineColumn(string $table, string $name, array|string $definition): bool
     {
         $current = $this->describeTable($table)[$name];
+        $isNewIdentity = false;
         $sql = $definition;
         if (is_array($definition)) {
             $column = $this->types->fromDdl($definition);
-            $sql = $this->tableSql->column($column, $column['IDENTITY'] ? $current['SEQUENCE'] : null);
+            $sequence = $column['IDENTITY'] ? $current['SEQUENCE'] : null;
+            if ($column['IDENTITY'] && $sequence === null) {
+                $sequence = Name::unique('SEQ_' . $this->bareName($table));
+                $this->ddl('create sequence ' . Name::quote($sequence));
+                $isNewIdentity = true;
+            }
+            $sql = $this->tableSql->column($column, $sequence);
             $sql = str_replace(' annotations (', ' annotations (add or replace ', $sql);
             if (in_array($current['DATA_TYPE'], ['varchar', 'char', 'text'], true)) {
                 // Oracle does not take the same collation again.
@@ -1016,6 +1203,9 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
             );
         }
         $this->resetDdlCache($table);
+        if ($isNewIdentity) {
+            $this->resetIdentity($this->bareName($table));
+        }
         return true;
     }
 
@@ -1061,8 +1251,27 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
             $this->ddl(sprintf('alter table %s add %s', $this->table($table), $this->tableSql->primaryKey($columns)));
             return;
         }
+        $this->resetDdlCache($table);
+        $present = array_filter($this->getIndexList($table), static fn (array $index) => $index['RELATION_NAME'] !== null);
+        $twins = [];
+        if ($type === AdapterInterface::INDEX_TYPE_UNIQUE) {
+            // Oracle has one index on the same columns, so the unique one takes the place of the plain one.
+            $twins = array_filter($present, static fn (array $index) => $index['COLUMNS_LIST'] === $columns
+                && $index['INDEX_TYPE'] === AdapterInterface::INDEX_TYPE_INDEX);
+            array_walk($twins, fn (array $index) => $this->dropPhysicalIndex($table, $index));
+            $present = array_diff_key($present, $twins);
+        }
         $nullable = array_column($this->describeTable($table), 'NULLABLE', 'COLUMN_NAME');
-        array_map($this->ddl(...), $this->tableSql->index($this->bareName($table), $name, $columns, $type, $nullable));
+        array_map($this->ddl(...), $this->tableSql->index(
+            $this->bareName($table),
+            $name,
+            $columns,
+            $type,
+            $nullable,
+            array_column($present, 'COLUMNS_LIST')
+        ));
+        $this->resetDdlCache($table);
+        array_walk($twins, fn (array $index) => $this->createIndex($table, $index['KEY_NAME'], $columns, $index['INDEX_TYPE']));
     }
 
     /**
@@ -1080,9 +1289,30 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
     }
 
     /**
-     * Drop an index, with the plain one that a unique key can have beside it
+     * Drop an index. If another one on the same columns was only written down because of it, that one is created now.
      */
     private function dropRelation(string $table, array $index): void
+    {
+        if ($index['RELATION_NAME'] === null) {
+            $this->ddl($this->tableSql->forgetIndex($this->bareName($table), $index['KEY_NAME']));
+            return;
+        }
+        $this->dropPhysicalIndex($table, $index);
+        $this->resetDdlCache($table);
+        foreach ($this->getIndexList($table) as $twin) {
+            if ($twin['RELATION_NAME'] === null && $twin['COLUMNS_LIST'] === $index['COLUMNS_LIST']
+                && $twin['INDEX_TYPE'] !== AdapterInterface::INDEX_TYPE_FULLTEXT
+            ) {
+                $this->ddl($this->tableSql->forgetIndex($this->bareName($table), $twin['KEY_NAME']));
+                $this->createIndex($table, $twin['KEY_NAME'], $twin['COLUMNS_LIST'], $twin['INDEX_TYPE']);
+            }
+        }
+    }
+
+    /**
+     * Drop an index, with the plain one that a unique key can have beside it
+     */
+    private function dropPhysicalIndex(string $table, array $index): void
     {
         if ($index['INDEX_TYPE'] === AdapterInterface::INDEX_TYPE_PRIMARY) {
             $this->ddl(sprintf('alter table %s drop primary key cascade drop index', $this->table($table)));
@@ -1093,8 +1323,20 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
             ['of_table' => strtoupper($this->bareName($table))]
         );
         foreach ($names as $name) {
-            if (strcasecmp(Name::original($name), Name::original($index['RELATION_NAME'])) === 0) {
+            if (strcasecmp(Name::original($name), Name::original($index['RELATION_NAME'])) !== 0) {
+                continue;
+            }
+            try {
                 $this->ddl('drop index ' . Name::quote($name));
+            } catch (\Exception $e) {
+                if ($this->exceptionMapper->code($e) !== ExceptionMapper::INDEX_OF_CONSTRAINT) {
+                    throw $e;
+                }
+                $this->ddl(sprintf(
+                    'alter table %s drop constraint %s cascade drop index',
+                    $this->table($table),
+                    Name::quote((string) $this->uniqueConstraint($name))
+                ));
             }
         }
     }
@@ -1132,7 +1374,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         if ($purge) {
             $this->purgeOrphanRecords($tableName, $columnName, $refTableName, $refColumnName, $onDelete);
         }
-        $this->ddl(sprintf(
+        $this->ddlWithForeignKey(sprintf(
             'alter table %s add %s',
             $this->table($tableName),
             $this->tableSql->foreignKey($fkName, $columnName, $this->bareName($refTableName), $refColumnName, (string) $onDelete)
@@ -1201,7 +1443,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         if (!$trigger->getStatements()) {
             throw new \Zend_Db_Exception('Trigger ' . $trigger->getName() . ' has not statements available');
         }
-        $body = implode("\n", $trigger->getStatements());
+        $original = $body = implode(PHP_EOL, $trigger->getStatements());
         $body = preg_replace('/\bINSERT\s+IGNORE\b/i', 'INSERT', $body);
         $body = preg_replace('/\bSET\s+NEW\./i', 'NEW.', $body);
         $body = preg_replace('/(?<![\w:"])(NEW|OLD)\./', ':$1.', $body);
@@ -1212,13 +1454,13 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         );
         $body = $this->withCopies($this->bareName($trigger->getTable()), $body);
         $this->ddl(sprintf(
-            "create or replace trigger %s %s %s on %s for each row\nbegin\n%s\nend;",
+            "create or replace trigger %s %s %s on %s for each row\nbegin " . MysqlStatements::ORIGINAL . "\n%s\nend;",
             Name::quote($trigger->getName()),
             $trigger->getTime(),
             $trigger->getEvent(),
             $this->table($trigger->getTable()),
             $body
-        ));
+        ), $original);
         $errors = $this->fetchCol(
             'select text from user_errors where name = :of_trigger order by sequence',
             ['of_trigger' => strtoupper($trigger->getName())]
@@ -1616,16 +1858,42 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
             $fields = array_slice(array_keys($describe), 0, $hasAll ? null : count($parts));
         }
         $fields = array_values($fields);
-        $names = $this->tableSql->names($fields);
-        if ($mode === false || $mode === 0) {
-            return sprintf('INSERT INTO %s (%s) %s', Name::quote($table), $names, $select->assemble());
+        $longTexts = array_filter(
+            $fields,
+            static fn (string $field) => in_array($describe[$field]['DATA_TYPE'] ?? '', ['mediumtext', 'longtext', 'json'], true)
+        );
+        $isPlain = $mode === false || $mode === 0;
+        $keys = $isPlain ? [] : $this->keys($table, $fields, []);
+        $source = $keys || $longTexts ? $this->withNames($select, $fields) : $select->assemble();
+        $build = fn (string $source) => $keys
+            ? $this->mergeFromSelect($table, $source, $fields, $keys, $mode === self::INSERT_IGNORE, $describe)
+            : sprintf('INSERT INTO %s (%s) %s', Name::quote($table), $this->tableSql->names($fields), $source);
+        $sql = $build($source);
+        if ($longTexts) {
+            // Only Oracle knows whether an expression is a short text, and it wants a conversion for a short one alone.
+            $columns = array_map(static fn (string $field) => in_array($field, $longTexts, true)
+                ? sprintf('to_clob(q.%1$s collate using_nls_comp) %1$s', Name::quote($field))
+                : 'q.' . Name::quote($field), $fields);
+            $this->rememberOther(
+                $sql,
+                ExceptionMapper::TEXT_TO_CLOB,
+                $build('select ' . implode(', ', $columns) . ' from (' . $source . ') q')
+            );
         }
-        $keys = $this->keys($table, $fields, []);
-        if (!$keys) {
-            return sprintf('INSERT INTO %s (%s) %s', Name::quote($table), $names, $select->assemble());
-        }
-        $source = $this->withNames($select, $fields);
-        $isIgnore = $mode === self::INSERT_IGNORE;
+        return $sql;
+    }
+
+    /**
+     * Build INSERT ... ON DUPLICATE KEY UPDATE or INSERT IGNORE from a select
+     */
+    private function mergeFromSelect(
+        string $table,
+        string $source,
+        array $fields,
+        array $keys,
+        bool $isIgnore,
+        array $describe
+    ): string {
         $keys = $isIgnore ? $keys : [$keys[0]];
         $updates = $isIgnore ? [] : $this->updates($fields, $keys[0], $describe);
         $sql = $this->rowsSql->merge($table, $source, $fields, $keys, $updates);
@@ -1635,11 +1903,19 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
             $this->tableSql->names($keys[0]),
             $source
         );
-        if (count($this->forRepeatedKeys) >= self::REMEMBERED) {
-            array_shift($this->forRepeatedKeys);
-        }
-        $this->forRepeatedKeys[$sql] = $this->rowsSql->merge($table, $once, $fields, $keys, $updates);
+        $this->rememberOther($sql, ExceptionMapper::DUPLICATE, $this->rowsSql->merge($table, $once, $fields, $keys, $updates));
         return $sql;
+    }
+
+    /**
+     * Remember what to run instead of a query if it ends with this error
+     */
+    private function rememberOther(string $sql, int $code, string $other): void
+    {
+        if (count($this->otherSql) >= self::REMEMBERED) {
+            array_shift($this->otherSql);
+        }
+        $this->otherSql[$sql][$code] = $other;
     }
 
     /**

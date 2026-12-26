@@ -7,7 +7,7 @@
     <php>
         <env name="ORACLE_HOST" value="127.0.0.1:1522"/>
         <env name="ORACLE_SERVICE" value="FREEPDB1"/>
-        <env name="ORACLE_USER" value="magento"/>
+        <env name="ORACLE_USER" value="magento_test"/>
         <env name="ORACLE_PASSWORD" value="magento"/>
     </php>
 </phpunit>

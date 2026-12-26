@@ -34,7 +34,18 @@ class ExceptionMapper
     /** The column has a copy for triggers, see Oracle::createTrigger() */
     public const COLUMN_HAS_COPY = [54031, 54032, 54033];
 
+    public const DUPLICATE = 1;
+
+    /** A text with a collation goes to a column with a long text */
+    public const TEXT_TO_CLOB = 43912;
+
     public const TEMPORARY_TABLE_IN_USE = 14452;
+
+    /** A foreign key to a column with a unique index: Oracle wants a unique constraint too */
+    public const NO_REFERENCED_KEY = 2270;
+
+    /** The unique index belongs to a constraint */
+    public const INDEX_OF_CONSTRAINT = 2429;
 
     /** NOT NULL, checks and foreign keys: Magento looks for the code 23000 */
     private const BROKEN_RULES = [1400, 1407, 2290, 2291, 2292];
@@ -49,9 +60,15 @@ class ExceptionMapper
 
     /**
      * Get the exception for Magento
+     *
+     * @param string|null $sql The query, to be shown in the message
      */
-    public function map(\Exception $e): \Exception
+    public function map(\Exception $e, ?string $sql = null): \Exception
     {
+        if ($sql !== null) {
+            $message = preg_replace('/\s*\(\S*oci_\w+\.c:\d+\)/', '', $e->getMessage()) . ', query was: ' . $sql;
+            $e = new \Zend_Db_Statement_Exception($message, (int) $e->getCode(), $e);
+        }
         $code = $this->code($e);
         if (isset(self::EXCEPTIONS[$code])) {
             $class = self::EXCEPTIONS[$code];
