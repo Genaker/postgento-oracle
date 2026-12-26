@@ -90,6 +90,17 @@ class Oracle extends \Zend_Db_Statement_Pdo
     }
 
     /**
+     * Rows in a loop: PDO's own iterator would give the long texts as streams
+     */
+    #[\ReturnTypeWillChange]
+    public function getIterator()
+    {
+        while (($row = $this->fetch()) !== false) {
+            yield $row;
+        }
+    }
+
+    /**
      * Turn a row of Oracle into a row of MySQL
      */
     private function read(mixed $row): mixed

@@ -39,6 +39,54 @@ class SelectTest extends OracleTestCase
         $this->assertSame(['SKU-1', 'odd'], [$rows[0]['sku'], $rows[0]['userName']]);
     }
 
+    public function testColumnsBesideAnAggregate(): void
+    {
+        $select = $this->from(self::TABLE, [
+            'n' => new \Zend_Db_Expr("CASE WHEN p.store_id = 0 AND p.name <> 'p.sku' THEN 1 ELSE MAX(IFNULL(p.id, 0)) END"),
+            'same' => new \Zend_Db_Expr('p.name || MIN(p.id)'),
+        ])->group('p.name')->order('name');
+        $this->assertStringContainsString("ANY_VALUE(p.store_id) = 0 AND p.name <> 'p.sku'", (string) $select);
+        $this->db->update(self::TABLE, ['store_id' => 1]);
+        $this->assertSame([['n' => '6', 'same' => 'even2'], ['n' => '5', 'same' => 'odd1']], $this->db->fetchAll($select));
+    }
+
+    public function testFunctionsOfMysqlInTheText(): void
+    {
+        $this->db->update(self::TABLE, ['price' => null, 'name' => "IF(1, 2)"], ['id = ?' => 1]);
+        $one = fn (string $sql, string $where = 'id = 1') => $this->db->fetchOne("SELECT $sql AS `v` FROM `oc_product` WHERE $where");
+
+        $this->assertSame('7', $one('IFNULL(price, 7)'));
+        $this->assertSame('yes', $one("IF(IFNULL(price, 0) = 0, 'yes', IF(id, 'a', 'b'))"));
+        $this->assertSame('a', $one("IF(price > 0, 'yes', IF(id, 'a', 'b'))"));
+        $this->assertSame('IF(1, 2)', $one("IF(name = 'IF(1, 2)', name, 'no')"));
+        $this->assertSame('1,2,3', $one("GROUP_CONCAT(id SEPARATOR ',')", 'id < 4'));
+        $this->assertSame('3; 2; 1', $one("GROUP_CONCAT(DISTINCT id ORDER BY id DESC SEPARATOR '; ')", 'id < 4'));
+        $this->assertSame('1 SKU-1', $one('CONCAT_WS(" ", id, price, sku)'));
+        $this->assertSame('2', $one("TIMESTAMPDIFF(DAY, TIMESTAMP '2026-01-01 10:00:00', TIMESTAMP '2026-01-04 09:00:00')"));
+        $this->assertSame('1', $one('COUNT(*)', 'id = 1 AND created_at > UTC_TIMESTAMP() - INTERVAL 1 DAY'));
+        $this->assertSame('0', $one('COUNT(*)', 'id = 1 AND created_at < UTC_TIMESTAMP() - INTERVAL 1 DAY'));
+    }
+
+    public function testRowsInALoop(): void
+    {
+        $this->db->update(self::TABLE, ['body' => new \Zend_Db_Expr("'text ' || id")]);
+        $statement = $this->db->query($this->from(self::TABLE, ['id', 'body'])->where('id < 4')->order('id'));
+        $statement->setFetchMode(\Zend_Db::FETCH_NUM);
+        $rows = $statement->getIterator();
+        $rows->rewind();
+        $this->assertSame(['1', 'text 1'], $rows->current());
+        $rows->next();
+        // Magento sends other queries between the rows of an import.
+        $this->assertSame('text 6', $this->db->fetchOne('select body from oc_product where id = 6'));
+        $this->assertSame(['2', 'text 2'], $rows->current());
+
+        $read = [];
+        foreach ($this->db->query($this->from(self::TABLE, ['id', 'body'])->where('id > 4')->order('id')) as $row) {
+            $read[] = $row;
+        }
+        $this->assertSame([['id' => '5', 'body' => 'text 5'], ['id' => '6', 'body' => 'text 6']], $read);
+    }
+
     public function testLetterCaseDoesNotMatter(): void
     {
         $find = fn (string $where, string $value) => $this->db->fetchCol($this->from(self::TABLE, 'id')->where($where, $value));
@@ -124,5 +172,55 @@ class SelectTest extends OracleTestCase
     {
         $this->expectException(TableNotFoundException::class);
         $this->db->fetchAll('select * from "oc_nothing"');
+    }
+
+    public function testNumbersAreComparedWithTextsAsInMysql(): void
+    {
+        $this->db->insert(self::TABLE, ['sku' => '2', 'name' => 'zero', 'store_id' => 0]);
+        $names = fn (string $condition, array $bind = []) => $this->db->fetchCol(
+            "select \"name\" from \"oc_product\" \"p\" where $condition order by \"p\".\"id\"",
+            $bind
+        );
+
+        $this->assertSame(['zero'], $names("\"p\".\"store_id\" IN('')"));
+        $this->assertSame(['zero'], $this->db->fetchCol($this->from(self::TABLE, 'name')->where('p.store_id IN (?)', [''])));
+        $this->assertSame(['odd', 'zero'], $names("\"p\".\"store_id\" IN('', '1x')"));
+        $this->assertSame(['zero'], $names('p.store_id = :store', [':store' => 'none']));
+        $this->assertSame(['zero'], $names('name <> ? and store_id = ?', ['odd', '']));
+        $this->assertSame(['zero'], $names('p.sku = 2'));
+        $this->assertSame([], $names('p.sku = p.store_id'));
+    }
+
+    public function testLongTextsAreComparedAsInMysql(): void
+    {
+        $long = str_repeat('слово ', 2500);
+        foreach (['Red', 'red', 'Blue', $long, $long, null] as $i => $body) {
+            $this->db->update(self::TABLE, ['body' => $body], ['id = ?' => $i + 1]);
+        }
+        $lengths = fn (array $texts) => array_map(static fn (?string $text) => mb_strlen((string) $text), $texts);
+
+        $distinct = $this->db->fetchCol($this->from(self::TABLE, 'body')->distinct()->where('body IS NOT NULL'));
+        $this->assertCount(3, $distinct);
+        $this->assertContains($long, $distinct);
+        $rows = $this->db->fetchAll('SELECT DISTINCT "p"."body", "p"."store_id" FROM "oc_product" "p" WHERE p.id = 3');
+        $this->assertSame([['body' => 'Blue', 'store_id' => '3']], $rows);
+
+        $this->assertSame(['1', '2'], $this->db->fetchCol($this->from(self::TABLE, 'id')->where('p.body = ?', 'RED')->order('id')));
+        $this->assertSame(['1', '2'], $this->db->fetchCol($this->from(self::TABLE, 'id')->where('p.body LIKE ?', 'r%')->order('id')));
+        $this->assertSame(['3'], $this->db->fetchCol($this->from(self::TABLE, 'id')->where('p.body IN (?)', ['blue', 'x'])));
+        $sorted = $this->db->fetchCol($this->from(self::TABLE, 'body')->where('id < 5')->order(['body', 'id']));
+        $this->assertSame([4, 3, 3, 15000], $lengths($sorted));
+
+        $groups = $this->db->fetchPairs(
+            $this->from(self::TABLE, ['body', new \Zend_Db_Expr('COUNT(*)')])->where('id < 4')->group('body')->order('body')
+        );
+        $this->assertSame(['1', '2'], array_values($groups));
+        $this->assertSame('Red', $this->db->fetchOne($this->from(self::TABLE, ['m' => new \Zend_Db_Expr('MAX(p.body)')])->where('id = 1')));
+        $this->assertSame(1, $this->db->update(self::TABLE, ['body' => 'green'], ['body = ?' => 'BLUE']));
+
+        $this->db->update(self::TABLE, ['body' => str_repeat($long, 2)], ['id = ?' => 6]);
+        $this->assertSame([30000], $lengths($this->db->fetchCol($this->from(self::TABLE, 'body')->where('id = 6')->order('body'))));
+        $this->expectExceptionMessage('ORA-64203');
+        $this->db->fetchCol($this->from(self::TABLE, 'body')->distinct());
     }
 }

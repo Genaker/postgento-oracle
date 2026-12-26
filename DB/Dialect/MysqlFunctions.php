@@ -1,0 +1,138 @@
+<?php
+declare(strict_types=1);
+
+namespace Genaker\OracleCompat\DB\Dialect;
+
+/**
+ * Functions of MySQL that Magento and extensions write into the text of a query.
+ *
+ * The query is translated only after Oracle refused it, so all others cost nothing.
+ */
+class MysqlFunctions
+{
+    private const CALL = '/\'(?:[^\']|\'\')*\'(*SKIP)(*FAIL)'
+        . '|(?<![\w."`$])(IFNULL|IF|GROUP_CONCAT|CONCAT_WS|TIMESTAMPDIFF|UTC_TIMESTAMP)\s*\(/i';
+
+    private const CONDITION = '/[<>=]|\b(?:is|like|in|between|and|or|not|exists)\b/i';
+
+    /**
+     * Translate a query, the same text is returned if there is nothing to translate
+     */
+    public function translate(string $sql): string
+    {
+        $from = 0;
+        while (preg_match(self::CALL, $sql, $match, PREG_OFFSET_CAPTURE, $from)) {
+            $start = $match[0][1];
+            $open = $start + strlen($match[0][0]);
+            $arguments = $this->arguments($sql, $open, $end);
+            $new = $arguments === null ? null : $this->call(strtoupper($match[1][0]), $arguments);
+            if ($new === null) {
+                $from = $open;
+                continue;
+            }
+            // The arguments may have such functions too, so the search goes on from the same place
+            $sql = substr($sql, 0, $start) . $new . substr($sql, $end);
+            $from = $start;
+        }
+        return (string) preg_replace(
+            '/\'(?:[^\']|\'\')*\'(*SKIP)(*FAIL)|\binterval\s+(\d+)\s+(second|minute|hour|day|month|year)\b/i',
+            "interval '$1' $2",
+            $sql
+        );
+    }
+
+    /**
+     * Write one function for Oracle
+     */
+    private function call(string $name, array $arguments): ?string
+    {
+        $count = count($arguments);
+        return match (true) {
+            $name === 'IFNULL' && $count === 2 => "NVL($arguments[0], $arguments[1])",
+            $name === 'IF' && $count === 3 => 'CASE WHEN ' . $this->condition($arguments[0])
+                . " THEN $arguments[1] ELSE $arguments[2] END",
+            $name === 'UTC_TIMESTAMP' => 'sys_extract_utc(systimestamp)',
+            $name === 'TIMESTAMPDIFF' && $count === 3 => $this->difference(...$arguments),
+            $name === 'CONCAT_WS' && $count > 1 => $this->joined($arguments),
+            $name === 'GROUP_CONCAT' => $this->grouped(implode(', ', $arguments)),
+            default => null,
+        };
+    }
+
+    /**
+     * In MySQL a number is a condition too
+     */
+    private function condition(string $sql): string
+    {
+        return preg_match(self::CONDITION, $sql) ? $sql : "$sql <> 0";
+    }
+
+    /**
+     * Only whole units count. A timestamp plus 0 is a date, and two dates give a number of days.
+     */
+    private function difference(string $unit, string $from, string $to): ?string
+    {
+        $parts = ['SECOND' => 86400, 'MINUTE' => 1440, 'HOUR' => 24, 'DAY' => 1][strtoupper($unit)] ?? null;
+        return $parts === null
+            ? null
+            : "trunc(round((($to + 0) - ($from + 0)) * 86400) / " . 86400 / $parts . ')';
+    }
+
+    /**
+     * CONCAT_WS leaves out the values that are null
+     */
+    private function joined(array $arguments): string
+    {
+        $separator = $this->text(array_shift($arguments));
+        $all = implode(' || ', array_map(static fn (string $value) => "nvl2($value, $separator || $value, null)", $arguments));
+        return "substr($all, length($separator) + 1)";
+    }
+
+    private function grouped(string $sql): string
+    {
+        $separator = "','";
+        if (preg_match('/^(.*?)\s+separator\s+(\'(?:[^\']|\'\')*\'|"[^"]*")\s*$/is', $sql, $match)) {
+            [, $sql, $separator] = $match;
+        }
+        $order = null;
+        if (preg_match('/^(.*)\s+order\s+by\s+(.*)$/is', $sql, $match)) {
+            [, $sql, $order] = $match;
+        }
+        $order ??= preg_replace('/^\s*distinct\s+/i', '', $sql);
+        return "LISTAGG($sql, " . $this->text($separator) . ") WITHIN GROUP (ORDER BY $order)";
+    }
+
+    /**
+     * In MySQL a text can stand in double quotes
+     */
+    private function text(string $sql): string
+    {
+        return $sql[0] === '"' ? "'" . str_replace("'", "''", substr($sql, 1, -1)) . "'" : $sql;
+    }
+
+    /**
+     * Read the arguments of a function up to its closing parenthesis
+     */
+    private function arguments(string $sql, int $open, ?int &$end): ?array
+    {
+        $arguments = [];
+        $depth = 0;
+        $start = $open;
+        preg_match_all('/\'(?:[^\']|\'\')*\'|"[^"]*"|`[^`]*`|[(),]/', $sql, $matches, PREG_OFFSET_CAPTURE, $open);
+        foreach ($matches[0] as [$token, $offset]) {
+            if ($token === '(') {
+                $depth++;
+            } elseif ($depth === 0 && ($token === ',' || $token === ')')) {
+                $arguments[] = trim(substr($sql, $start, $offset - $start));
+                $start = $offset + 1;
+                if ($token === ')') {
+                    $end = $start;
+                    return $arguments;
+                }
+            } elseif ($token === ')') {
+                $depth--;
+            }
+        }
+        return null;
+    }
+}

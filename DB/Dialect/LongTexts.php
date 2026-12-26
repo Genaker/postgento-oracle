@@ -1,0 +1,147 @@
+<?php
+declare(strict_types=1);
+
+namespace Genaker\OracleCompat\DB\Dialect;
+
+/**
+ * Long texts (CLOB) in DISTINCT, GROUP BY, ORDER BY and comparisons.
+ *
+ * Oracle ends such a query with an error, and only then it is corrected. A text that is returned is never cut: a text
+ * over 32,767 bytes in DISTINCT or GROUP BY stays an error. Conditions and sorting use the first 8,000 letters.
+ */
+class LongTexts
+{
+    private const TOKENS = '/\'(?:[^\']|\'\')*\'|"[^"]*"(?:\s*\.\s*(?:"[^"]*"|\w+))?|`[^`]*`(?:\s*\.\s*(?:`[^`]*`|\w+))?'
+        . '|[a-z_]\w*(?:\s*\.\s*(?:"[^"]*"|`[^`]*`|\w+))?|[(),]/i';
+
+    /** The texts of the result are compared too */
+    private const UNIQUE = '/\bselect\s+distinct\b|\bgroup\s+by\b|\bunion\b(?!\s+all\b)|\b(?:min|max|any_value)\s*\(/i';
+
+    private const CLAUSES = [
+        'select', 'distinct', 'from', 'where', 'on', 'having', 'group', 'order', 'set', 'union', 'using', 'join',
+    ];
+
+    /** The clauses in which only the start of the text is needed */
+    private const CONDITIONS = ['where', 'on', 'having', 'order'];
+
+    /** The question about the columns is a query with LIKE too */
+    private bool $isReading = false;
+
+    public function __construct(private readonly ColumnKinds $columnKinds)
+    {
+    }
+
+    /**
+     * Correct a query
+     *
+     * @param callable $describe Gives the columns of a table, or an empty array
+     */
+    public function correct(string $sql, callable $describe): string
+    {
+        $kinds = $this->columnKinds->read($sql, $describe);
+        if (!in_array(ColumnKinds::LONG_TEXT, $kinds[''], true)) {
+            return $sql;
+        }
+        $isUnique = (bool) preg_match(self::UNIQUE, $sql);
+        preg_match_all(self::TOKENS, $sql, $matches, PREG_OFFSET_CAPTURE);
+        $result = '';
+        $end = 0;
+        $clauses = [''];
+        $before = '';
+        foreach ($matches[0] as $i => [$token, $offset]) {
+            $word = strtolower($token);
+            $after = strtolower($matches[0][$i + 1][0] ?? '');
+            if ($token === '(') {
+                $clauses[] = end($clauses);
+            } elseif ($token === ')' && count($clauses) > 1) {
+                array_pop($clauses);
+            } elseif (in_array($word, self::CLAUSES, true)) {
+                $clauses[count($clauses) - 1] = $word === 'distinct' ? 'select' : $word;
+            } elseif ($token[0] !== "'" && $before !== 'as' && $after !== '('
+                && $this->columnKinds->of($token, $kinds) === ColumnKinds::LONG_TEXT
+            ) {
+                $text = $this->text($token, end($clauses), $isUnique);
+                if ($text !== $token && in_array($before, ['select', 'distinct', ','], true)
+                    && end($clauses) === 'select' && in_array($after, [',', 'from'], true)
+                    && $this->isColumn($matches[0], $i)
+                ) {
+                    $parts = explode('.', $token);
+                    $text .= ' AS "' . trim(end($parts), " \"`\n") . '"';
+                }
+                $result .= substr($sql, $end, $offset - $end) . $text;
+                $end = $offset + strlen($token);
+            }
+            $before = $word;
+        }
+        return $result . substr($sql, $end);
+    }
+
+    /**
+     * Search in long texts without regard to the letter case, as in MySQL: Oracle gives no error there
+     *
+     * @param callable $describe Gives the columns of a table, or an empty array
+     */
+    public function ignoreCase(string $sql, callable $describe): string
+    {
+        if ($this->isReading || stripos($sql, 'like') === false) {
+            return $sql;
+        }
+        $kinds = null;
+        return (string) preg_replace_callback(
+            '/(?<![\w."`])((?:["`]?\w+["`]?\s*\.\s*)?["`]?[a-z_]\w*["`]?)(\s+(?:not\s+)?like\s+)'
+            . '(\'(?:[^\']|\'\')*\'|\?|:\w+)/i',
+            function (array $match) use ($sql, $describe, &$kinds): string {
+                $kinds ??= $this->kinds($sql, $describe);
+                return $this->columnKinds->of($match[1], $kinds) === ColumnKinds::LONG_TEXT
+                    ? "lower($match[1])$match[2]lower($match[3])"
+                    : $match[0];
+            },
+            $sql
+        );
+    }
+
+    /**
+     * Get the text that Oracle can compare
+     */
+    private function text(string $name, string $clause, bool $isUnique): string
+    {
+        if ($isUnique && in_array($clause, ['select', 'group', 'order', 'having'], true)) {
+            return "to_char($name) collate binary_ci";
+        }
+        return in_array($clause, self::CONDITIONS, true)
+            ? "dbms_lob.substr($name, 8000, 1) collate binary_ci"
+            : $name;
+    }
+
+    /**
+     * Get the kinds of the columns in the query
+     */
+    private function kinds(string $sql, callable $describe): array
+    {
+        $this->isReading = true;
+        try {
+            return $this->columnKinds->read($sql, $describe);
+        } finally {
+            $this->isReading = false;
+        }
+    }
+
+    /**
+     * Whether the word is a column of the result itself, not a parameter of a function
+     */
+    private function isColumn(array $tokens, int $position): bool
+    {
+        $depth = 0;
+        while (--$position >= 0) {
+            $token = strtolower($tokens[$position][0]);
+            $depth += ['(' => -1, ')' => 1][$token] ?? 0;
+            if ($depth < 0) {
+                return false;
+            }
+            if ($depth === 0 && $token === 'select') {
+                return true;
+            }
+        }
+        return false;
+    }
+}

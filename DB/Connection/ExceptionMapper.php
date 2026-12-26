@@ -36,8 +36,20 @@ class ExceptionMapper
 
     public const DUPLICATE = 1;
 
+    /** A number is compared with a text that is not a number */
+    public const NOT_A_NUMBER = 1722;
+
+    /** An unknown function, or a query that cannot be read: it may have functions of MySQL */
+    public const NOT_UNDERSTOOD = [904, 907, 909, 920, 923, 933, 936, 939, 2000, 30089, 30495, 3047, 3048, 3049, 3050];
+
+    /** A long text (CLOB) is compared, sorted or grouped */
+    public const LONG_TEXT = [932, 22848, 22849];
+
     /** A text with a collation goes to a column with a long text */
     public const TEXT_TO_CLOB = 43912;
+
+    /** Only a warning: the transaction is written, but a long text is still open for reading */
+    public const COMMITTED_WITH_OPEN_LOB = 22297;
 
     public const TEMPORARY_TABLE_IN_USE = 14452;
 

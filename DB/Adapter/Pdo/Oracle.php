@@ -12,6 +12,9 @@ use Genaker\OracleCompat\DB\Connection\Functions;
 use Genaker\OracleCompat\DB\Connection\Sequences;
 use Genaker\OracleCompat\DB\Dialect\ColumnType;
 use Genaker\OracleCompat\DB\Dialect\EmptyText;
+use Genaker\OracleCompat\DB\Dialect\LongTexts;
+use Genaker\OracleCompat\DB\Dialect\MixedComparison;
+use Genaker\OracleCompat\DB\Dialect\MysqlFunctions;
 use Genaker\OracleCompat\DB\Dialect\MysqlStatements;
 use Genaker\OracleCompat\DB\Dialect\Name;
 use Genaker\OracleCompat\DB\Dialect\RowsSql;
@@ -80,6 +83,9 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         private readonly SqlText $sqlText,
         private readonly MysqlStatements $mysqlStatements,
         private readonly Functions $functions,
+        private readonly MixedComparison $mixedComparison,
+        private readonly LongTexts $longTexts,
+        private readonly MysqlFunctions $mysqlFunctions,
         array $config = []
     ) {
         parent::__construct($config);
@@ -172,6 +178,11 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         if (preg_match('/^\s*(?:select|insert|update|delete)\b.*;\s*$/is', $sql)) {
             $sql = rtrim($sql, "; \n\r\t");
         }
+        if (stripos($sql, 'timestampdiff') !== false) {
+            // Oracle has it too, but counts a started day as a whole one
+            $sql = $this->mysqlFunctions->translate($sql);
+        }
+        $sql = $this->longTexts->ignoreCase($sql, $this->describeTable(...));
         [$statement, $values, $names] = $this->sqlText->prepare($sql, $bind);
         $isOwnWrite = $this->isOwnWrite;
         $this->isOwnWrite = false;
@@ -189,8 +200,27 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
             if ($this->functions->createMissing($this->_connection, $e->getMessage())) {
                 return $this->query($sql, $bind);
             }
+            $code = $this->exceptionMapper->code($e);
+            if (in_array($code, ExceptionMapper::NOT_UNDERSTOOD, true)) {
+                $corrected = $this->mysqlFunctions->translate($sql);
+                if ($corrected !== $sql) {
+                    return $this->query($corrected, $bind);
+                }
+            }
+            if ($code === ExceptionMapper::NOT_A_NUMBER) {
+                [$corrected, $correctedBind] = $this->mixedComparison->correct($sql, $bind, $this->describeTable(...));
+                if ($corrected !== $sql || $correctedBind !== $bind) {
+                    return $this->query($corrected, $correctedBind);
+                }
+            }
+            if (in_array($code, ExceptionMapper::LONG_TEXT, true)) {
+                $corrected = $this->longTexts->correct($sql, $this->describeTable(...));
+                if ($corrected !== $sql) {
+                    return $this->query($corrected, $bind);
+                }
+            }
             $mapped = $this->exceptionMapper->map($e, $sql);
-            $second = $this->otherSql[$sql][$this->exceptionMapper->code($e)] ?? null;
+            $second = $this->otherSql[$sql][$code] ?? null;
             if ($second !== null) {
                 return $this->query($second, $bind);
             }
@@ -330,7 +360,15 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         }
         if ($this->transactionLevel === 1) {
             $this->logger->startTimer();
-            parent::commit();
+            try {
+                parent::commit();
+            } catch (\Exception $e) {
+                if ($this->exceptionMapper->code($e) !== ExceptionMapper::COMMITTED_WITH_OPEN_LOB) {
+                    throw $e;
+                }
+                // Everything is written; without this PDO thinks that the transaction still runs
+                $this->_connection->rollBack();
+            }
             $this->logger->logStats(LoggerInterface::TYPE_TRANSACTION, 'COMMIT');
         }
         --$this->transactionLevel;

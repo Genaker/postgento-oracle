@@ -11,7 +11,7 @@ class MysqlStatements
     /** Where createTrigger() leaves the text of the trigger as Magento wrote it */
     public const ORIGINAL = '/*MAGENTO*/';
 
-    private const POSSIBLE = '/^\s*(?:SET|SHOW|OPTIMIZE|ANALYZE)\s|^\s*SELECT\s+(?:CURRENT_USER|VERSION|DATABASE)\s*\('
+    private const POSSIBLE = '/^\s*(?:SET|SHOW|OPTIMIZE|ANALYZE)\s|^\s*SELECT\s+(?:@@|(?:CURRENT_USER|VERSION|DATABASE)\s*\()'
         . '|\binformation_schema\b/i';
 
     private const TRIGGERS = <<<'SQL'
@@ -39,6 +39,8 @@ class MysqlStatements
         return match (true) {
             // Settings of a MySQL connection
             (bool) preg_match('/^(?:SET|OPTIMIZE|ANALYZE)\s/i', $sql) => 'select 1 from dual',
+            // Limits of memory for temporary tables, which indexers ask for. Oracle has none, so a large number.
+            (bool) preg_match('/^SELECT\s+@@/i', $sql) => 'select 1073741824 from dual',
             (bool) preg_match('/^SELECT\s+CURRENT_USER\s*\(/i', $sql) => "select sys_context('USERENV', 'SESSION_USER') from dual",
             (bool) preg_match('/^SELECT\s+DATABASE\s*\(/i', $sql) => "select lower(sys_context('USERENV', 'SESSION_USER')) from dual",
             (bool) preg_match('/^SELECT\s+VERSION\s*\(/i', $sql)

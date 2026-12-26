@@ -13,6 +13,10 @@ use Magento\Framework\DB\Select;
 class GroupedColumns
 {
     private const AGGREGATE = '/\b(?:COUNT|SUM|MIN|MAX|AVG|LISTAGG|ANY_VALUE|STDDEV\w*|VAR\w*|JSON_\w*AGG)\s*\(/i';
+    /** Texts and whole aggregates stay as they are, then come the columns with a table */
+    private const MIXED = '/\'(?:[^\']|\'\')*\''
+        . '|\b(?:COUNT|SUM|MIN|MAX|AVG|LISTAGG|ANY_VALUE|STDDEV\w*|VAR\w*|JSON_\w*AGG)\s*(\((?:[^()\']|\'(?:[^\']|\'\')*\'|(?1))*\))'
+        . '|(?<![\w."`:])(?<column>["`]?[a-z_]\w*["`]?\s*\.\s*["`]?\w+["`]?)(?!\s*\()/i';
     private const CONSTANT = '/^\s*\(*\s*(?:-?\d+(?:\.\d+)?|\'(?:[^\']|\'\')*\'|NULL|chr\(0\))\s*\)*\s*$/i';
 
     /**
@@ -41,6 +45,8 @@ class GroupedColumns
             $sql = $this->sql($adapter, $table, $column);
             if (!$this->isAllowed($sql, $grouped, $name === null ? null : $adapter->quoteIdentifier([$name]))) {
                 $columns[$key] = [$table, new \Zend_Db_Expr("ANY_VALUE($sql)"), $name];
+            } elseif ($column instanceof \Zend_Db_Expr && ($mixed = $this->mixed($sql, $grouped)) !== $sql) {
+                $columns[$key] = [$table, new \Zend_Db_Expr($mixed), $name];
             }
         }
         $select->setColumnParts($columns);
@@ -56,6 +62,33 @@ class GroupedColumns
             $order[] = $direction === null ? $value : [$value, $direction];
         }
         $select->setOrderParts($order);
+    }
+
+    /**
+     * Write ANY_VALUE for the columns that stand beside an aggregate in one expression
+     */
+    private function mixed(string $sql, array $grouped): string
+    {
+        if (!preg_match(self::AGGREGATE, $sql) || preg_match('/\b(?:select|over)\b/i', $sql)) {
+            return $sql;
+        }
+        $grouped = array_map($this->plain(...), $grouped);
+        return (string) preg_replace_callback(
+            self::MIXED,
+            fn (array $match): string => !isset($match['column']) || in_array($this->plain($match['column']), $grouped, true)
+                ? $match[0]
+                : "ANY_VALUE($match[0])",
+            $sql,
+            flags: PREG_UNMATCHED_AS_NULL
+        );
+    }
+
+    /**
+     * Get a name without quotes, in small letters
+     */
+    private function plain(string $name): string
+    {
+        return strtolower((string) preg_replace('/["`\s]/', '', $name));
     }
 
     /**

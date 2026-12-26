@@ -11,6 +11,10 @@ use Genaker\OracleCompat\DB\Connection\ExceptionMapper;
 use Genaker\OracleCompat\DB\Connection\Functions;
 use Genaker\OracleCompat\DB\Connection\Sequences;
 use Genaker\OracleCompat\DB\Dialect\ColumnType;
+use Genaker\OracleCompat\DB\Dialect\ColumnKinds;
+use Genaker\OracleCompat\DB\Dialect\LongTexts;
+use Genaker\OracleCompat\DB\Dialect\MixedComparison;
+use Genaker\OracleCompat\DB\Dialect\MysqlFunctions;
 use Genaker\OracleCompat\DB\Dialect\MysqlStatements;
 use Genaker\OracleCompat\DB\Dialect\RowsSql;
 use Genaker\OracleCompat\DB\Dialect\SelectWriteSql;
@@ -91,6 +95,9 @@ abstract class OracleTestCase extends TestCase
             new SqlText(),
             new MysqlStatements(),
             new Functions(),
+            new MixedComparison(new ColumnKinds()),
+            new LongTexts(new ColumnKinds()),
+            new MysqlFunctions(),
             [
                 'host' => getenv('ORACLE_HOST'),
                 'dbname' => getenv('ORACLE_SERVICE'),

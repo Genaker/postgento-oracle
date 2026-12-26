@@ -188,4 +188,24 @@ class WriteTest extends OracleTestCase
         $this->assertSame('3000', $this->db->fetchOne($this->from(self::TABLE, 'COUNT(*)')));
         $this->assertSame('SKU-3000', $this->db->fetchOne($this->from(self::TABLE, 'sku')->where('id = ?', 3000)));
     }
+
+    public function testCommitWithAnOpenLongText(): void
+    {
+        $this->addProducts(2);
+        $this->db->update(self::TABLE, ['body' => str_repeat('long ', 5000)]);
+
+        $this->db->beginTransaction();
+        $this->db->update(self::TABLE, ['name' => 'written'], ['id = ?' => 1]);
+        $statement = $this->db->getConnection()->query('select body from oc_product');
+        $open = $statement->fetch(\PDO::FETCH_NUM);
+        $this->db->commit();
+        $this->assertIsResource($open[0]);
+        unset($open, $statement);
+
+        $this->assertFalse($this->db->getConnection()->inTransaction());
+        $this->db->beginTransaction();
+        $this->db->update(self::TABLE, ['name' => 'not written'], ['id = ?' => 1]);
+        $this->db->rollBack();
+        $this->assertSame('written', $this->db->fetchOne($this->from(self::TABLE, 'name')->where('id = 1')));
+    }
 }
