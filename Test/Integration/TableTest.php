@@ -1,0 +1,172 @@
+<?php
+declare(strict_types=1);
+
+namespace Genaker\OracleCompat\Test\Integration;
+
+use Magento\Framework\DB\Adapter\DuplicateException;
+use Magento\Framework\DB\Ddl\Table;
+use Magento\Framework\DB\Ddl\Trigger;
+
+class TableTest extends OracleTestCase
+{
+    public function testColumnsAreDescribedAsInMysql(): void
+    {
+        $this->createProducts();
+
+        $columns = $this->db->describeTable(self::TABLE);
+
+        $this->assertSame(
+            ['id', 'sku', 'name', 'store_id', 'price', 'body', 'file', 'day', 'created_at', 'updated_at'],
+            array_keys($columns)
+        );
+        $this->assertSame(
+            ['int', 'varchar', 'varchar', 'smallint', 'decimal', 'mediumtext', 'blob', 'date', 'timestamp', 'timestamp'],
+            array_column($columns, 'DATA_TYPE')
+        );
+        $this->assertTrue($columns['id']['IDENTITY'] && $columns['id']['PRIMARY'] && $columns['id']['UNSIGNED']);
+        $this->assertSame([false, null, 64], [$columns['sku']['NULLABLE'], $columns['sku']['DEFAULT'], $columns['sku']['LENGTH']]);
+        $this->assertSame([12, 4], [$columns['price']['PRECISION'], $columns['price']['SCALE']]);
+        $this->assertSame(['0', 'CURRENT_TIMESTAMP'], [$columns['store_id']['DEFAULT'], $columns['created_at']['DEFAULT']]);
+        $this->assertSame('id', $this->db->getAutoIncrementField(self::TABLE));
+    }
+
+    public function testIndexesAndForeignKeys(): void
+    {
+        $this->createProducts();
+        $this->createPrices();
+
+        $indexes = $this->db->getIndexList(self::PRICE);
+        $keys = $this->db->getForeignKeys(self::PRICE);
+
+        $this->assertSame(['product_id', 'group_id'], $indexes['UNQ_PRODUCT_GROUP']['COLUMNS_LIST']);
+        $this->assertSame('unique', $indexes['UNQ_PRODUCT_GROUP']['INDEX_TYPE']);
+        $this->assertSame([self::TABLE, 'id', 'CASCADE'], [
+            $keys['OC_PRICE']['REF_TABLE_NAME'], $keys['OC_PRICE']['REF_COLUMN_NAME'], $keys['OC_PRICE']['ON_DELETE'],
+        ]);
+        $this->db->dropForeignKey(self::PRICE, 'FK_OC_PRICE')->dropIndex(self::PRICE, 'UNQ_PRODUCT_GROUP');
+        $this->assertSame([], $this->db->getForeignKeys(self::PRICE));
+        $this->assertSame([], $this->db->getIndexList(self::PRICE));
+    }
+
+    public function testNullIsAllowedManyTimesInAUniqueKey(): void
+    {
+        $this->createProducts();
+        $this->createPrices();
+        $this->addProducts();
+        $row = ['product_id' => 1, 'group_id' => null, 'value' => 1];
+        $this->db->insert(self::PRICE, $row);
+        $this->db->insert(self::PRICE, $row);
+        $this->db->insert(self::PRICE, ['group_id' => 5] + $row);
+
+        $this->expectException(DuplicateException::class);
+        $this->db->insert(self::PRICE, ['group_id' => 5] + $row);
+    }
+
+    public function testColumnsCanBeChanged(): void
+    {
+        $this->createProducts();
+        $this->addProducts();
+
+        $this->db->addColumn(self::TABLE, 'color', ['type' => Table::TYPE_TEXT, 'length' => 20, 'nullable' => false, 'comment' => 'c']);
+        $this->assertSame('', $this->db->fetchOne($this->from(self::TABLE, 'color')->limit(1)));
+        $this->db->changeColumn(self::TABLE, 'color', 'colour', ['type' => Table::TYPE_TEXT, 'length' => 40, 'comment' => 'c']);
+        $colour = $this->db->describeTable(self::TABLE)['colour'];
+        $this->assertSame([40, true, null], [$colour['LENGTH'], $colour['NULLABLE'], $colour['DEFAULT']]);
+        $this->db->modifyColumn(self::TABLE, 'store_id', ['type' => Table::TYPE_INTEGER, 'nullable' => false, 'default' => 7, 'comment' => 's']);
+        $this->assertSame('7', $this->db->describeTable(self::TABLE)['store_id']['DEFAULT']);
+        $this->db->dropColumn(self::TABLE, 'store_id');
+        $this->assertSame(['name'], $this->db->getIndexList(self::TABLE)['IDX_NAME_STORE']['COLUMNS_LIST']);
+    }
+
+    public function testCopyAndSwapOfTables(): void
+    {
+        $this->createProducts();
+        $this->addProducts();
+        $this->db->createTableLike('oc_product_new', self::TABLE);
+        $this->assertEquals(
+            array_keys($this->db->getIndexList(self::TABLE)),
+            array_keys($this->db->getIndexList('oc_product_new'))
+        );
+        $this->db->query($this->db->insertFromSelect($this->from(), 'oc_product_new'));
+
+        $this->db->renameTablesBatch([
+            ['oldName' => self::TABLE, 'newName' => 'oc_product_old'],
+            ['oldName' => 'oc_product_new', 'newName' => self::TABLE],
+        ]);
+        $this->db->dropTable('oc_product_old');
+
+        $this->db->insert(self::TABLE, ['sku' => 'after the swap']);
+        $this->assertSame('4', $this->db->lastInsertId());
+        $this->assertCount(4, $this->db->fetchAll($this->from()));
+        $this->assertCount(1, $this->db->fetchCol(
+            "select sequence_name from user_sequences where sequence_name like 'SEQ_OC_PRODUCT%'"
+        ));
+    }
+
+    public function testTruncateStartsIdsFromOne(): void
+    {
+        $this->createProducts();
+        $this->addProducts();
+        $this->db->truncateTable(self::TABLE);
+        $this->db->insert(self::TABLE, ['sku' => 'first']);
+
+        $this->assertSame('1', $this->db->lastInsertId(self::TABLE));
+    }
+
+    public function testTemporaryTables(): void
+    {
+        $this->createProducts();
+        $this->addProducts();
+
+        $this->db->createTemporaryTableFromSelect(
+            'oc_tmp',
+            ['PRIMARY KEY("name")'],
+            $this->from(self::TABLE, ['name', 'price'])->where('store_id > :store')->bind([':store' => 0])
+        );
+        $this->assertSame(['even', 'odd'], $this->db->fetchCol('select "name" from "oc_tmp" order by 1'));
+        $this->db->dropTemporaryTable('oc_tmp');
+        $this->db->dropTemporaryTable(self::TABLE);
+
+        $this->assertFalse($this->db->isTableExists('oc_tmp'));
+        $this->assertTrue($this->db->isTableExists(self::TABLE));
+    }
+
+    public function testTriggerOfAChangelog(): void
+    {
+        $this->createProducts();
+        $this->db->createTable(
+            $this->db->newTable('oc_cl')
+                ->addColumn('version_id', Table::TYPE_INTEGER, null, ['identity' => true, 'nullable' => false, 'primary' => true])
+                ->addColumn('entity_id', Table::TYPE_INTEGER, null, ['nullable' => false])
+        );
+        $this->addProducts();
+        $trigger = (new Trigger())->setName('trg_oc')->setTime('AFTER')->setEvent('UPDATE')->setTable(self::TABLE);
+        $trigger->addStatement(
+            'IF (NOT(NEW."name" <=> OLD."name") OR NOT(NEW."price" <=> OLD."price"))'
+            . ' THEN INSERT IGNORE INTO "oc_cl" ("entity_id") VALUES (NEW."id"); END IF;'
+        );
+        $this->db->createTrigger($trigger);
+
+        $this->db->update(self::TABLE, ['name' => 'odd'], ['id = ?' => 1]);
+        $this->db->update(self::TABLE, ['name' => null], ['id = ?' => 2]);
+        $this->db->update(self::TABLE, ['price' => 8], ['id = ?' => 3]);
+
+        $this->assertSame(['2', '3'], $this->db->fetchCol('select "entity_id" from "oc_cl" order by 1'));
+        $this->assertCount(10, $this->db->describeTable(self::TABLE));
+        $this->db->modifyColumn(self::TABLE, 'name', ['type' => Table::TYPE_TEXT, 'length' => 100, 'comment' => 'n']);
+        $this->db->update(self::TABLE, ['name' => 'ODD'], ['id = ?' => 1]);
+        $this->assertSame('1', $this->db->fetchOne('select "entity_id" from "oc_cl" order by "version_id" desc'));
+    }
+
+    public function testTimeOfTheUpdateIsSetByItself(): void
+    {
+        $this->createProducts();
+        $this->db->insert(self::TABLE, ['sku' => 'a', 'updated_at' => '2020-01-01 00:00:00']);
+        $this->assertSame('2020-01-01 00:00:00', $this->db->fetchOne($this->from(self::TABLE, 'updated_at')));
+
+        $this->db->update(self::TABLE, ['name' => 'x']);
+
+        $time = $this->db->fetchOne($this->from(self::TABLE, 'updated_at'));
+        $this->assertEqualsWithDelta(time(), strtotime($time . ' UTC'), 120);
+    }
+}

@@ -1,0 +1,191 @@
+<?php
+declare(strict_types=1);
+
+namespace Genaker\OracleCompat\Test\Integration;
+
+use Magento\Framework\DB\Adapter\AdapterInterface;
+use Magento\Framework\DB\Adapter\DuplicateException;
+
+class WriteTest extends OracleTestCase
+{
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->createProducts();
+        $this->createPrices();
+    }
+
+    public function testEmptyTextAndNullAreDifferent(): void
+    {
+        $this->db->insert(self::TABLE, ['sku' => '', 'name' => '']);
+        $this->db->insert(self::TABLE, ['sku' => 'b', 'name' => null]);
+        $this->db->insertMultiple(self::TABLE, [['sku' => 'c', 'name' => ''], ['sku' => 'd', 'name' => 'x']]);
+
+        $this->assertSame(['' => '', 'b' => null, 'c' => '', 'd' => 'x'], $this->db->fetchPairs(
+            $this->from(self::TABLE, ['sku', 'name'])->order('id')
+        ));
+        $ids = fn (string $where, mixed $value = null) => $this->db->fetchCol(
+            $this->from(self::TABLE, 'id')->where($where, $value)->order('id')
+        );
+        $this->assertSame(['1', '3'], $ids('name = ?', ''));
+        $this->assertSame(['1', '3'], $ids("name = ''"));
+        $this->assertSame(['1', '3'], $ids("name != 'x'"));
+        $this->assertSame(['2'], $ids('name IS NULL'));
+        $this->assertSame('1', $this->db->fetchOne('select "id" from "oc_product" where "sku" = :sku', ['sku' => '']));
+    }
+
+    public function testNewIds(): void
+    {
+        $this->db->insert(self::TABLE, ['id' => null, 'sku' => 'a']);
+        $this->assertSame('1', $this->db->lastInsertId());
+        $this->db->insertMultiple(self::TABLE, [['sku' => 'b'], ['sku' => 'c'], ['sku' => 'd']]);
+        $this->assertSame('2', $this->db->lastInsertId());
+        $this->db->insert(self::TABLE, ['id' => 50, 'sku' => 'e']);
+        $this->assertSame('50', $this->db->lastInsertId());
+        $this->db->insert(self::TABLE, ['sku' => 'f']);
+        $this->assertSame('51', $this->db->lastInsertId());
+        $this->db->query('INSERT INTO "oc_product" ("id", "sku") VALUES (90, \'g\')');
+        $this->db->insert(self::TABLE, ['sku' => 'h']);
+        $this->assertSame('91', $this->db->lastInsertId());
+        $this->db->insert(self::TABLE, ['id' => 0, 'sku' => 'zero']);
+        $this->assertSame('zero', $this->db->fetchOne($this->from(self::TABLE, 'sku')->where('id = 0')));
+    }
+
+    public function testAnIdWrittenByHandDoesNotCloseTheTransaction(): void
+    {
+        $this->db->beginTransaction();
+        $this->db->insert(self::TABLE, ['id' => 700, 'sku' => 'a']);
+        $this->db->insert(self::TABLE, ['sku' => 'b']);
+        $this->db->rollBack();
+
+        $this->assertSame([], $this->db->fetchAll($this->from()));
+    }
+
+    public function testValuesAreReadAsInMysql(): void
+    {
+        $file = random_bytes(5000);
+        $body = str_repeat('Довгий текст ', 20000);
+        $row = [
+            'sku' => "it's a \\ \"test\" ?:x", 'price' => '0.5', 'body' => $body, 'file' => $file,
+            'day' => '2026-02-03', 'created_at' => '2026-02-03 04:05:06', 'store_id' => true,
+        ];
+        $this->db->insert(self::TABLE, $row);
+        $this->db->insertMultiple(self::TABLE, [['sku' => '2'] + $row, ['sku' => '3'] + $row]);
+        $this->db->update(self::TABLE, ['name' => 'n', 'body' => $body . '!', 'price' => -0.25], ['id = ?' => 3]);
+
+        $rows = $this->db->fetchAll($this->from()->order('id'));
+        $this->assertSame(['0.5000', $body, $file, '2026-02-03', '2026-02-03 04:05:06', '1'], [
+            $rows[0]['price'], $rows[0]['body'], $rows[0]['file'], $rows[0]['day'], $rows[0]['created_at'], $rows[0]['store_id'],
+        ]);
+        $this->assertSame([$row['sku'], $body, $file], [$rows[0]['sku'], $rows[1]['body'], $rows[1]['file']]);
+        $this->assertSame(['-0.2500', $body . '!', 'n'], [$rows[2]['price'], $rows[2]['body'], $rows[2]['name']]);
+    }
+
+    public function testInsertOnDuplicate(): void
+    {
+        $this->addProducts();
+        $this->db->insertOnDuplicate(self::TABLE, [
+            ['sku' => 'sku-1', 'name' => 'new', 'price' => 10],
+            ['sku' => 'SKU-9', 'name' => 'added', 'price' => 9],
+            ['sku' => 'SKU-9', 'name' => 'added twice', 'price' => 11],
+        ], ['name', 'price' => new \Zend_Db_Expr('price + VALUES(price)')]);
+
+        $this->assertSame(
+            ['SKU-1' => 'new', 'SKU-2' => 'even', 'SKU-3' => 'odd', 'SKU-9' => 'added twice'],
+            $this->db->fetchPairs($this->from(self::TABLE, ['sku', 'name'])->order('sku'))
+        );
+        $this->assertSame(
+            ['11.5000', '20.0000'],
+            $this->db->fetchCol($this->from(self::TABLE, 'price')->where('sku IN (?)', ['SKU-1', 'SKU-9'])->order('sku'))
+        );
+    }
+
+    public function testInsertOnDuplicateByTheIdChangesTheOtherKey(): void
+    {
+        $this->addProducts();
+        $this->db->insertOnDuplicate(self::TABLE, ['id' => 2, 'sku' => 'renamed']);
+
+        $this->assertSame('renamed', $this->db->fetchOne($this->from(self::TABLE, 'sku')->where('id = 2')));
+        $this->assertCount(3, $this->db->fetchAll($this->from()));
+    }
+
+    public function testInsertIgnore(): void
+    {
+        $this->addProducts();
+        $count = $this->db->insertArray(
+            self::TABLE,
+            ['sku', 'name'],
+            [['SKU-1', 'ignored'], ['SKU-8', 'added'], ['SKU-8', 'ignored']],
+            AdapterInterface::INSERT_IGNORE
+        );
+
+        $this->assertSame(1, $count);
+        $this->assertSame('odd', $this->db->fetchOne($this->from(self::TABLE, 'name')->where("sku = 'SKU-1'")));
+        $this->assertSame('added', $this->db->fetchOne($this->from(self::TABLE, 'name')->where("sku = 'SKU-8'")));
+    }
+
+    public function testInsertFromSelect(): void
+    {
+        $this->addProducts();
+        $select = $this->from(self::TABLE, ['id', new \Zend_Db_Expr('5'), 'price']);
+        $fields = ['product_id', 'group_id', 'value'];
+        $this->db->query($this->db->insertFromSelect($select, self::PRICE, $fields));
+        $this->db->update(self::TABLE, ['price' => 100], ['id = ?' => 1]);
+        $twice = $this->db->select()->from(['p' => self::TABLE], ['id', new \Zend_Db_Expr('5'), 'price'])
+            ->join(['q' => self::PRICE], 'q.product_id > 1', []);
+
+        $this->db->query($this->db->insertFromSelect($twice, self::PRICE, $fields, AdapterInterface::INSERT_IGNORE));
+        $this->assertSame('1.50', $this->db->fetchOne($this->from(self::PRICE, 'value')->where('product_id = 1')));
+        $this->db->query($this->db->insertFromSelect($select, self::PRICE, $fields, AdapterInterface::INSERT_ON_DUPLICATE));
+
+        $this->assertSame(
+            ['1' => '100.00', '2' => '3.00', '3' => '4.50'],
+            $this->db->fetchPairs($this->from(self::PRICE, ['product_id', 'value'])->order('product_id'))
+        );
+    }
+
+    public function testUpdateAndDeleteFromSelect(): void
+    {
+        $this->addProducts();
+        $this->db->insertMultiple(self::PRICE, [
+            ['product_id' => 1, 'group_id' => 1, 'value' => 70, 'note' => ''],
+            ['product_id' => 2, 'group_id' => 1, 'value' => 80, 'note' => ''],
+        ]);
+        $select = $this->db->select()->join(['r' => self::PRICE], 'r.product_id = p.id', ['price' => 'value', 'name' => 'note'])
+            ->where('p.id < ?', 9);
+        $this->assertSame(2, $this->db->query($this->db->updateFromSelect($select, ['p' => self::TABLE]))->rowCount());
+        $this->assertSame(
+            ['70.0000', '80.0000', '4.5000'],
+            $this->db->fetchCol($this->from(self::TABLE, 'price')->order('id'))
+        );
+
+        $select = $this->from()->join(['r' => self::PRICE], 'r.product_id = p.id', [])->where('r.value = 80');
+        $this->db->query($this->db->deleteFromSelect($select, 'p'));
+        $this->assertSame(['1', '3'], $this->db->fetchCol($this->from(self::TABLE, 'id')->order('id')));
+        $this->assertSame(1, $this->db->delete(self::TABLE, ['id = ?' => 1]));
+        $this->assertSame([], $this->db->fetchAll($this->from(self::PRICE)));
+    }
+
+    public function testAnErrorLeavesTheTransactionOpen(): void
+    {
+        $this->db->beginTransaction();
+        $this->db->insert(self::TABLE, ['sku' => 'a']);
+        try {
+            $this->db->insert(self::TABLE, ['sku' => 'A']);
+            $this->fail('The key was written twice');
+        } catch (DuplicateException) {
+            $this->db->insert(self::TABLE, ['sku' => 'b']);
+        }
+        $this->db->commit();
+
+        $this->assertSame(['a', 'b'], $this->db->fetchCol($this->from(self::TABLE, 'sku')->order('id')));
+    }
+
+    public function testManyRows(): void
+    {
+        $this->addProducts(3000);
+
+        $this->assertSame('3000', $this->db->fetchOne($this->from(self::TABLE, 'COUNT(*)')));
+        $this->assertSame('SKU-3000', $this->db->fetchOne($this->from(self::TABLE, 'sku')->where('id = ?', 3000)));
+    }
+}

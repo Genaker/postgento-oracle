@@ -1,0 +1,64 @@
+<?php
+declare(strict_types=1);
+
+namespace Genaker\OracleCompat\DB\Connection;
+
+use Magento\Framework\DB\Adapter\ConnectionException;
+use Magento\Framework\DB\Adapter\DeadlockException;
+use Magento\Framework\DB\Adapter\DuplicateException;
+use Magento\Framework\DB\Adapter\LockWaitException;
+use Magento\Framework\DB\Adapter\TableNotFoundException;
+
+/**
+ * Turns the errors of Oracle into the exceptions that Magento waits for
+ */
+class ExceptionMapper
+{
+    private const EXCEPTIONS = [
+        1 => DuplicateException::class,
+        60 => DeadlockException::class,
+        54 => LockWaitException::class,
+        30006 => LockWaitException::class,
+        942 => TableNotFoundException::class,
+        28 => ConnectionException::class,
+        1012 => ConnectionException::class,
+        3113 => ConnectionException::class,
+        3114 => ConnectionException::class,
+        3135 => ConnectionException::class,
+        12541 => ConnectionException::class,
+    ];
+
+    /** The column is used in an index with an expression, so its type cannot be changed */
+    public const COLUMN_IN_EXPRESSION = 30556;
+
+    /** The column has a copy for triggers, see Oracle::createTrigger() */
+    public const COLUMN_HAS_COPY = [54031, 54032, 54033];
+
+    public const TEMPORARY_TABLE_IN_USE = 14452;
+
+    /** NOT NULL, checks and foreign keys: Magento looks for the code 23000 */
+    private const BROKEN_RULES = [1400, 1407, 2290, 2291, 2292];
+
+    /**
+     * Get the number of the error, 0 if it is not one of Oracle
+     */
+    public function code(\Throwable $e): int
+    {
+        return preg_match('/ORA-(\d{5})/', $e->getMessage(), $match) ? (int) $match[1] : 0;
+    }
+
+    /**
+     * Get the exception for Magento
+     */
+    public function map(\Exception $e): \Exception
+    {
+        $code = $this->code($e);
+        if (isset(self::EXCEPTIONS[$code])) {
+            $class = self::EXCEPTIONS[$code];
+            return new $class($e->getMessage(), 0, $e);
+        }
+        return in_array($code, self::BROKEN_RULES, true)
+            ? new \Zend_Db_Statement_Exception($e->getMessage(), 23000, $e)
+            : $e;
+    }
+}

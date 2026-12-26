@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<phpunit bootstrap="Test/bootstrap.php" colors="false" cacheResult="false">
+    <testsuites>
+        <testsuite name="unit"><directory>Test/Unit</directory></testsuite>
+        <testsuite name="integration"><directory>Test/Integration</directory></testsuite>
+    </testsuites>
+    <php>
+        <env name="ORACLE_HOST" value="127.0.0.1:1522"/>
+        <env name="ORACLE_SERVICE" value="FREEPDB1"/>
+        <env name="ORACLE_USER" value="magento"/>
+        <env name="ORACLE_PASSWORD" value="magento"/>
+    </php>
+</phpunit>

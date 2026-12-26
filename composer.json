@@ -1,0 +1,19 @@
+{
+    "name": "genaker/oracle-compatibility",
+    "description": "Oracle Database adapter for Magento",
+    "type": "magento2-module",
+    "license": "Apache-2.0",
+    "require": {
+        "php": ">=8.2",
+        "ext-pdo_oci": "*",
+        "magento/framework": "*"
+    },
+    "autoload": {
+        "files": [
+            "registration.php"
+        ],
+        "psr-4": {
+            "Genaker\\OracleCompat\\": ""
+        }
+    }
+}

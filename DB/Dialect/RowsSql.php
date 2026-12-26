@@ -1,0 +1,162 @@
+<?php
+declare(strict_types=1);
+
+namespace Genaker\OracleCompat\DB\Dialect;
+
+/**
+ * Writes many rows with one statement.
+ *
+ * The rows go in one parameter, as JSON. So the SQL is the same for any number of rows, and Oracle prepares it once:
+ * 500 rows take about 20 ms, and with a parameter for each value about 700 ms.
+ */
+class RowsSql
+{
+    /** The driver takes at most 32767 bytes in one parameter */
+    private const PIECE = 30000;
+    private const LONG_TEXT = ['mediumtext', 'longtext', 'json'];
+    private const BINARY = ['blob', 'mediumblob', 'longblob', 'tinyblob', 'varbinary', 'binary'];
+
+    /**
+     * Build the source of the rows
+     *
+     * @return array{string, array} SQL and its parameters
+     */
+    public function source(array $describe, array $columns, array $rows): array
+    {
+        $values = [];
+        $isPlain = true;
+        foreach ($rows as $row) {
+            $line = [];
+            foreach ($columns as $column) {
+                $value = $row[$column];
+                $isPlain = $isPlain && !$value instanceof \Zend_Db_Expr;
+                $line[] = $this->toText($describe[$column] ?? null, $value);
+            }
+            $values[] = $line;
+        }
+        return $isPlain ? $this->fromJson($describe, $columns, $values) : $this->fromDual($describe, $columns, $values);
+    }
+
+    /**
+     * Read the rows from JSON
+     */
+    private function fromJson(array $describe, array $columns, array $rows): array
+    {
+        $parts = $selected = [];
+        foreach ($columns as $position => $column) {
+            $name = Name::quote($column);
+            $type = $describe[$column]['DATA_TYPE'] ?? '';
+            $parts[] = sprintf(
+                "%s %s path '$[%d]' error on error null on empty",
+                $name,
+                in_array($type, self::LONG_TEXT, true) ? 'clob' : 'varchar2(32767)',
+                $position
+            );
+            $selected[] = $this->value($describe[$column] ?? null, $name) . ' ' . $name;
+        }
+        $pieces = str_split(json_encode($rows, JSON_THROW_ON_ERROR), self::PIECE);
+        $json = count($pieces) === 1 ? '?' : implode(' || ', array_fill(0, count($pieces), 'to_clob(?)'));
+        return [
+            sprintf("select %s from json_table(%s, '$[*]' columns (%s))", implode(', ', $selected), $json, implode(', ', $parts)),
+            $pieces,
+        ];
+    }
+
+    /**
+     * Rows with SQL expressions, each in its own select
+     */
+    private function fromDual(array $describe, array $columns, array $rows): array
+    {
+        $bind = $selects = [];
+        foreach ($rows as $row) {
+            $line = [];
+            foreach ($columns as $position => $column) {
+                $value = $row[$position];
+                if (!$value instanceof \Zend_Db_Expr) {
+                    $bind[] = $value;
+                }
+                $sql = $value instanceof \Zend_Db_Expr ? (string) $value : $this->value($describe[$column] ?? null, '?');
+                $line[] = $sql . ' ' . Name::quote($column);
+            }
+            $selects[] = 'select ' . implode(', ', $line) . ' from dual';
+        }
+        return [implode(' union all ', $selects), $bind];
+    }
+
+    /**
+     * Turn a value into the text that is sent. Binary data goes as hexadecimal numbers.
+     */
+    public function toText(?array $column, mixed $value): mixed
+    {
+        if ($value === null || $value instanceof \Zend_Db_Expr) {
+            return $value;
+        }
+        return in_array($column['DATA_TYPE'] ?? '', self::BINARY, true)
+            ? bin2hex((string) $value)
+            : EmptyText::toDatabase((string) $value);
+    }
+
+    /**
+     * Get the SQL that turns the sent text into the value of the column
+     */
+    public function value(?array $column, string $sql): string
+    {
+        $type = $column['DATA_TYPE'] ?? '';
+        if (!in_array($type, self::BINARY, true)) {
+            return $sql;
+        }
+        return str_contains($type, 'blob') ? "to_blob(hextoraw($sql))" : "hextoraw($sql)";
+    }
+
+    /**
+     * Build MERGE: change the rows that are there by one of the keys, add the others
+     *
+     * @param string[][] $keys Columns of each key
+     * @param array<string, string> $updates Column => SQL, where t is the stored row and s the new one
+     */
+    public function merge(string $table, string $source, array $columns, array $keys, array $updates): string
+    {
+        $conditions = [];
+        foreach ($keys as $key) {
+            $conditions[] = implode(' and ', array_map(
+                static fn (string $column) => sprintf('t.%1$s = s.%1$s', Name::quote($column)),
+                $key
+            ));
+        }
+        $set = [];
+        foreach ($updates as $column => $sql) {
+            $set[] = 't.' . Name::quote($column) . ' = ' . $sql;
+        }
+        $names = array_map(Name::quote(...), $columns);
+        return sprintf(
+            'merge into %s t using (%s) s on (%s)%s when not matched then insert (%s) values (s.%s)',
+            Name::quote($table),
+            $source,
+            implode(' or ', $conditions),
+            $set ? ' when matched then update set ' . implode(', ', $set) : '',
+            implode(', ', $names),
+            implode(', s.', $names)
+        );
+    }
+
+    /**
+     * Translate "col = expression" of ON DUPLICATE KEY UPDATE: VALUES(col) is the new value, col the stored one
+     */
+    public function updateExpression(string $expression, array $columns): string
+    {
+        $names = array_combine(array_map('strtolower', $columns), $columns);
+        return (string) preg_replace_callback(
+            '/\'(?:[^\']|\'\')*\''
+            . '|\bVALUES\s*\(\s*["`]?(?<new>\w+)["`]?\s*\)'
+            . '|(?<![\w."`])(?<quote>["`]?)(?<name>[a-z_]\w*)\k<quote>(?![\w"`]|\s*[.(])/i',
+            static function (array $match) use ($names): string {
+                if (($match['new'] ?? '') !== '') {
+                    return 's.' . Name::quote($names[strtolower($match['new'])] ?? $match['new']);
+                }
+                $column = $names[strtolower($match['name'] ?? '')] ?? null;
+                return $column === null ? $match[0] : 't.' . Name::quote($column);
+            },
+            $expression
+        );
+    }
+}
