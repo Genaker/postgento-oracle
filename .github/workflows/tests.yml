@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       parts:
-        description: JSON list of the parts to run, "module" or numbers from 1 to 18; empty for all
+        description: JSON list of the parts to run, "module" or numbers from 1 to 30; empty for all
         type: string
 permissions:
   contents: read
@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: ${{ fromJSON(inputs.parts || '["module", 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]') }}
+        part: ${{ fromJSON(inputs.parts || '["module", 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]') }}
     env:
       PART: ${{ matrix.part }}
       MODULE: app/code/Genaker/OracleCompat
@@ -76,6 +76,7 @@ jobs:
           rm -r app/etc/postgento
           composer install --no-interaction --no-progress --prefer-dist
           git apply "$MODULE/.github/oracle/test-framework.patch"
+          cat "$MODULE/.github/oracle/known-failures.txt" >> .github/postgres/known-failures.txt
 
       - name: Prepare the database
         run: |
@@ -99,7 +100,7 @@ jobs:
       - name: Run the tests of Magento
         if: matrix.part != 'module'
         run: |
-          php .github/postgres/prepare-integration.php . "$PART" 18
+          php .github/postgres/prepare-integration.php . "$PART" 30
           php "$MODULE/.github/oracle/install-config.php" "$PWD/dev/tests/integration/etc/install-config-mysql.php"
           cd dev/tests/integration
           if [ "$PART" = 1 ]; then # our own tests that need a whole shop
@@ -108,12 +109,13 @@ jobs:
           fi
           # The summary decides whether the run passed: it knows the tests that fail for a known reason
           report="$RUNNER_TEMP/junit-$PART"
-          ../../../vendor/bin/phpunit -c phpunit-postgres.xml --log-junit="$report.xml" \
+          # A test that waits for ever is the last one in the list of events
+          timeout -k 30 75m ../../../vendor/bin/phpunit -c phpunit-postgres.xml --log-junit="$report.xml" \
             --log-events-text="$RUNNER_TEMP/events-$PART.txt" || true
           test -s "$report.xml"
           # Some tests of Magento fail only because of what the tests before them left
           if php ../../../.github/postgres/prepare-integration.php "$GITHUB_WORKSPACE" failed "$report.xml"; then
-            ../../../vendor/bin/phpunit -c phpunit-postgres.xml --log-junit="$report-again.xml" || true
+            timeout -k 30 40m ../../../vendor/bin/phpunit -c phpunit-postgres.xml --log-junit="$report-again.xml" || true
           fi
 
       - uses: actions/upload-artifact@v4
@@ -136,6 +138,10 @@ jobs:
           repository: Genaker/postgento
           ref: main
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: module
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           pattern: junit-*
@@ -143,4 +149,5 @@ jobs:
       - name: Report
         run: |
           set -o pipefail
-          php .github/postgres/summary.php reports ${{ inputs.parts && '1' || '19' }} | tee -a "$GITHUB_STEP_SUMMARY"
+          cat module/.github/oracle/known-failures.txt >> .github/postgres/known-failures.txt
+          php .github/postgres/summary.php reports ${{ inputs.parts && '1' || '31' }} | tee -a "$GITHUB_STEP_SUMMARY"

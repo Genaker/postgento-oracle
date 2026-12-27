@@ -10,6 +10,25 @@ use Magento\Framework\DB\Ddl\Trigger;
 
 class TableTest extends OracleTestCase
 {
+    public function testTheDatabaseIsLeftEmptyBeforeANewInstallation(): void
+    {
+        $this->createProducts();
+        $this->db->query('create view oc_view as select id from oc_product');
+        $temporary = $this->db->createTableByDdl(self::TABLE, 'oc_temporary');
+        $this->db->createTemporaryTable($temporary);
+        $this->db->insert('oc_temporary', ['sku' => 'A']);
+
+        $this->db->query('DROP DATABASE IF EXISTS ' . $this->db->quoteIdentifier('FREEPDB1'));
+        $this->db->query('CREATE DATABASE IF NOT EXISTS ' . $this->db->quoteIdentifier('FREEPDB1'));
+
+        $this->assertSame('0', $this->db->fetchOne('select count(*) from user_objects where object_type <> \'LOB\''));
+        $this->assertFalse($this->db->isTableExists(self::TABLE));
+        $this->createProducts();
+        $this->db->insert(self::TABLE, ['sku' => 'B']);
+        $this->assertSame('1', $this->db->lastInsertId(self::TABLE));
+        $this->assertSame('2', $this->db->fetchOne("SELECT FIND_IN_SET('b', 'a,b')"));
+    }
+
     public function testColumnsAreDescribedAsInMysql(): void
     {
         $this->createProducts();

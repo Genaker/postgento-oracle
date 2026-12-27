@@ -192,7 +192,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         $bind = is_array($bind) ? $bind : [$bind];
         $sql = $sql instanceof OracleSelect ? $sql->assembleForResult() : (string) $sql;
         $others = $this->otherSql[$sql] ?? [];
-        if (preg_match('/^\s*(?:create|drop)\s+t/i', $sql) && $this->changedAsInMysql($sql)) {
+        if (preg_match('/^\s*(?:create|drop)\s+[td]/i', $sql) && $this->changedAsInMysql($sql)) {
             $sql = 'select 1 from dual';
         }
         $sql = $this->mysqlStatements->translate($sql);
@@ -297,12 +297,18 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
     }
 
     /**
-     * Restore a trigger or drop a table that Magento wrote in SQL by itself
+     * Restore a trigger, or drop a table or the database, that Magento wrote in SQL by itself
      */
     private function changedAsInMysql(string $sql): bool
     {
         if (preg_match('/^\s*drop\s+table\s+(?:if\s+exists\s+)?[`"]?(\w+)[`"]?[\s;]*$/i', $sql, $match)) {
             $this->dropTable($match[1]);
+            return true;
+        }
+        if (preg_match('/^\s*(create|drop)\s+database\s+(?:if\s+(?:not\s+)?exists\s+)?[`"]?[\w.$#]+[`"]?[\s;]*$/i', $sql, $match)) {
+            if (strtolower($match[1]) === 'drop') {
+                $this->removeEverything();
+            }
             return true;
         }
         if (!preg_match(
@@ -317,6 +323,29 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         $trigger = (new Trigger())->setName($name)->setTime(strtoupper($time))->setEvent(strtoupper($event))->setTable($table);
         $this->createTrigger($trigger->addStatement(trim($body)));
         return true;
+    }
+
+    /**
+     * Leave the database empty. What MySQL calls a database is all that belongs to the user in Oracle.
+     */
+    private function removeEverything(): void
+    {
+        $this->ddl(<<<'SQL'
+            begin
+                for t in (select table_name name, temporary from user_tables where nested = 'NO') loop
+                    if t.temporary = 'Y' then
+                        execute immediate 'truncate table "' || t.name || '"';
+                    end if;
+                    execute immediate 'drop table "' || t.name || '" cascade constraints purge';
+                end loop;
+                for o in (select object_name name, object_type type from user_objects
+                    where object_type in ('VIEW', 'SEQUENCE', 'FUNCTION', 'PROCEDURE', 'PACKAGE')
+                        and generated = 'N' and object_name not like 'ISEQ$$%') loop
+                    execute immediate 'drop ' || o.type || ' "' || o.name || '"';
+                end loop;
+            end;
+            SQL);
+        $this->resetDdlCache();
     }
 
     /**

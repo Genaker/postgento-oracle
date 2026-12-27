@@ -1,0 +1,9 @@
+
+# Oracle only: tests that fail for a reason that is not an error of this module
+
+# The test compares the text of the query with MySQL's own SQL
+Magento\Reports\Model\ResourceModel\Review\Product\CollectionTest::testGetSelect
+Magento\Sales\Model\ResourceModel\Order\Grid\CollectionTest::testAddFieldToFilter
+
+# The test looks for the product as soon as another process has saved it, and does not wait for the search index
+Magento\Catalog\Controller\Adminhtml\Product\Action\Attribute\SaveTest::testSaveActionChangeVisibility
