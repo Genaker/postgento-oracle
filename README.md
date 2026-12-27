@@ -91,6 +91,11 @@ bin/magento setup:install --db-engine=oracle --db-host=127.0.0.1:1521 --db-name=
 The admin shows the name and the version of the database at the bottom of every page, under the
 version of Magento.
 
+### Optional: the JSON index
+
+[Genaker_OracleJsonIndex](https://github.com/Genaker/postgento-oracle-json-index) keeps the attributes of a product in one
+JSON document. With 124,914 products the admin sorts them by name in 2.4 ms and not in 112.
+
 ## Move a MySQL store to Oracle
 
 Install a new store of the same version on Oracle (see above), with `crypt/key` of the old store in its
