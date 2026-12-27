@@ -3,6 +3,9 @@
 An adapter that lets Magento keep its data in Oracle Database 23ai or newer. It is a separate module: if Oracle is chosen
 in `env.php`, this module works; other databases are not touched.
 
+It is part of [PostGento](https://github.com/Genaker/postgento), Magento on PostgreSQL. The adapter for PostgreSQL, which is ready
+for use, is [postgento-compatibility](https://github.com/Genaker/postgento-compatibility).
+
 **State: in development, not for real shops yet.** `setup:install` runs to its end, and the shop works with Magento's sample data: storefront,
 cart, orders, admin, reports, import and export. Magento's own integration tests are the current step.
 
