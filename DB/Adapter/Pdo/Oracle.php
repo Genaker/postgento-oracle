@@ -74,6 +74,18 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
     private bool $isTransactionKept = false;
     /** @var bool[] Temporary tables that this connection made */
     private array $ownTemporary = [];
+
+    /** Temporary tables that nobody can drop while this connection works with them */
+    private array $heldTemporary = [];
+
+    /** What the temporary tables made by createTemporaryTableLike() look like */
+    private array $copies = [];
+
+    /** Tables that are dropped for the caller, but stay empty in the database for the next time */
+    private array $aside = [];
+
+    /** How many times a copy was dropped */
+    private array $timesDropped = [];
     /** @var string[] Temporary tables to remove after the transaction */
     private array $dropped = [];
     /** @var array<string, array<int, string>> SQL to run when the first one ends with an error, by its number */
@@ -126,6 +138,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         $this->logger->startTimer();
         try {
             $this->_connection = $this->connectionFactory->connect($this->_config);
+            $this->ownTemporary = $this->heldTemporary = $this->copies = $this->aside = [];
         } catch (\PDOException $e) {
             throw new \Zend_Db_Adapter_Exception($e->getMessage(), (int) $e->getCode(), $e);
         }
@@ -565,7 +578,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
      */
     public function isTableExists($tableName, $schemaName = null)
     {
-        return (bool) $this->fetchOne(
+        return !isset($this->aside[strtoupper($this->bareName($tableName))]) && $this->fetchOne(
             'select count(*) from user_tables where table_name = :of_table',
             ['of_table' => strtoupper($this->bareName($tableName))]
         );
@@ -720,6 +733,11 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
      */
     public function resetDdlCache($tableName = null, $schemaName = null)
     {
+        if ($tableName === null) {
+            $this->copies = [];
+        } else {
+            unset($this->copies[strtoupper($this->bareName($tableName))]);
+        }
         $this->ddlCache->reset(
             $tableName === null ? null : $this->bareName($tableName),
             [self::DDL_DESCRIBE, self::DDL_CREATE, self::DDL_INDEX, self::DDL_FOREIGN_KEY]
@@ -785,6 +803,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
     public function createTable(Table $table)
     {
         $this->getSchemaListener()->createTable($table);
+        $this->removeAside($table->getName());
         $this->create($this->tableSql->create($table));
         foreach ($table->getColumns() as $column) {
             $this->updateAutomatically($table->getName(), $column['COLUMN_NAME'], $column['DEFAULT'] ?? null);
@@ -964,7 +983,18 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
     public function createTemporaryTableLike($temporaryTableName, $originTableName, $ifNotExists = false)
     {
         if (!$ifNotExists || !$this->shareTemporary($temporaryTableName)) {
-            $this->makeTemporary($temporaryTableName, fn () => $this->copyStructure($originTableName, $temporaryTableName, true));
+            $key = strtoupper($this->bareName($temporaryTableName));
+            $copy = [$this->describeTable($originTableName), $this->getIndexList($originTableName)];
+            if (isset($this->aside[$key]) && $this->aside[$key] == $copy) {
+                unset($this->aside[$key]);
+                $this->ownTemporary[$key] = $this->heldTemporary[$key] = true;
+                $this->copies[$key] = $copy;
+            } elseif ($this->makeTemporary(
+                $temporaryTableName,
+                fn () => $this->copyStructure($originTableName, $temporaryTableName, true)
+            )) {
+                $this->copies[$key] = $copy;
+            }
         }
         return $this->query('select 1 from dual');
     }
@@ -979,6 +1009,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
     private function makeTemporary(string $name, callable $create): bool
     {
         $key = strtoupper($this->bareName($name));
+        $this->removeAside($name);
         if (!isset($this->ownTemporary[$key])) {
             $this->dropTemporaryTable($name);
             if (!$this->temporaryTables->takeAlone($this->getConnection(), $key) && $this->shareTemporary($name)) {
@@ -989,9 +1020,21 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
             }
         }
         $this->keepTransaction($create);
-        $this->temporaryTables->share($this->getConnection(), $key);
+        $this->heldTemporary[$key] = $this->temporaryTables->share($this->getConnection(), $key) ?: null;
         $this->ownTemporary[$key] = true;
         return true;
+    }
+
+    /**
+     * Really drop a table that was kept for the next time, its name is needed for another one
+     */
+    private function removeAside(string $name): void
+    {
+        $key = strtoupper($this->bareName($name));
+        if (isset($this->aside[$key])) {
+            unset($this->aside[$key]);
+            $this->dropTemporaryTable($name);
+        }
     }
 
     /**
@@ -999,14 +1042,22 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
      */
     private function shareTemporary(string $name): bool
     {
+        $key = strtoupper($this->bareName($name));
+        if (isset($this->heldTemporary[$key])) {
+            return true;
+        }
         if (!$this->isTableExists($name)) {
             return false;
         }
         if (!$this->isTemporary($name)) {
             return true;
         }
-        $this->temporaryTables->share($this->getConnection(), $this->bareName($name));
-        return $this->isTemporary($name);
+        $isHeld = $this->temporaryTables->share($this->getConnection(), $key);
+        if (!$this->isTemporary($name)) {
+            return false;
+        }
+        $this->heldTemporary[$key] = $isHeld ?: null;
+        return true;
     }
 
     private function isTemporary(string $name): bool
@@ -1031,6 +1082,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
      */
     private function copyStructure(string $from, string $to, bool $isTemporary): void
     {
+        $this->removeAside($to);
         $columns = array_map(static function (array $column): array {
             if ($column['DEFAULT'] === 'CURRENT_TIMESTAMP') {
                 $column['DEFAULT'] = new \Zend_Db_Expr('CURRENT_TIMESTAMP');
@@ -1099,8 +1151,20 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
     public function dropTemporaryTable($tableName, $schemaName = null)
     {
         // Core also calls this with names of permanent tables, which must stay.
-        if (!$this->isTemporary($tableName)) {
+        $key = strtoupper($this->bareName($tableName));
+        if (isset($this->aside[$key]) || (!isset($this->heldTemporary[$key]) && !$this->isTemporary($tableName))) {
             return true;
+        }
+        if ($this->transactionLevel === 0 && isset($this->copies[$key], $this->heldTemporary[$key])) {
+            $this->timesDropped[$key] = ($this->timesDropped[$key] ?? 0) + 1;
+            if ($this->timesDropped[$key] > 1) {
+                // Indexers make the same table for each part of the products. In Oracle that takes longer than their work.
+                $this->truncateTable($tableName);
+                $copy = $this->copies[$key];
+                $this->forgetTemporary($tableName);
+                $this->aside[$key] = $copy;
+                return true;
+            }
         }
         $isAlone = $this->temporaryTables->takeAlone($this->getConnection(), $this->bareName($tableName));
         try {
@@ -1142,7 +1206,8 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
 
     private function forgetTemporary(string $name): void
     {
-        unset($this->ownTemporary[strtoupper($this->bareName($name))]);
+        $key = strtoupper($this->bareName($name));
+        unset($this->ownTemporary[$key], $this->heldTemporary[$key], $this->copies[$key], $this->aside[$key]);
     }
 
     /**
@@ -1200,6 +1265,8 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
             throw new \Zend_Db_Exception('Please provide tables for rename');
         }
         foreach ($tablePairs as $pair) {
+            $this->removeAside($pair['newName']);
+            $this->forgetTemporary($pair['oldName']);
             $this->ddl(sprintf('alter table %s rename to %s', $this->table($pair['oldName']), $this->table($pair['newName'])));
             $this->resetDdlCache($pair['oldName']);
             $this->resetDdlCache($pair['newName']);

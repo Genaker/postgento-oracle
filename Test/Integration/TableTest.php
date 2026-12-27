@@ -244,6 +244,70 @@ class TableTest extends OracleTestCase
         }
     }
 
+    /**
+     * An indexer makes and drops the same table for each part of the products, Oracle keeps it empty in between
+     */
+    public function testATemporaryTableIsReused(): void
+    {
+        $this->createProducts();
+        $made = function (): string {
+            $this->db->createTemporaryTableLike('oc_reused', self::TABLE);
+            $this->assertSame([], $this->db->fetchCol('select "sku" from "oc_reused"'));
+            $this->db->insert('oc_reused', ['sku' => 'A']);
+            $this->assertSame('1', $this->db->lastInsertId('oc_reused'));
+            $id = $this->db->fetchOne("select object_id from user_objects where object_name = 'OC_REUSED'");
+            $this->db->dropTemporaryTable('oc_reused');
+            $this->assertFalse($this->db->isTableExists('oc_reused'));
+            $this->assertTrue($this->db->dropTemporaryTable('oc_reused'));
+            return $id;
+        };
+        $first = $made();
+        $second = $made();
+        $this->assertNotSame($first, $second, 'A table that is dropped once is not kept');
+        $this->assertSame($second, $made());
+
+        // The original has another column now, and so has the copy
+        $this->db->addColumn(self::TABLE, 'later', ['type' => Table::TYPE_INTEGER, 'comment' => 'Later']);
+        $this->assertNotSame($second, $third = $made());
+        $this->db->createTemporaryTableLike('oc_reused', self::TABLE);
+        $this->assertTrue($this->db->tableColumnExists('oc_reused', 'later'));
+
+        // A copy that was changed is not given to the next one
+        $this->db->addColumn('oc_reused', 'own', ['type' => Table::TYPE_INTEGER, 'comment' => 'Own']);
+        $this->db->dropTemporaryTable('oc_reused');
+        $this->db->createTemporaryTableLike('oc_reused', self::TABLE);
+        $this->assertFalse($this->db->tableColumnExists('oc_reused', 'own'));
+        $this->db->dropTemporaryTable('oc_reused');
+        $this->assertSame($made(), $made());
+
+        // Another table can have the name
+        $this->db->createTable($this->db->newTable('oc_reused')->addColumn('note', Table::TYPE_TEXT, 20)->setComment('Notes'));
+        $this->assertSame(['note'], array_keys($this->db->describeTable('oc_reused')));
+        $this->db->dropTable('oc_reused');
+    }
+
+    /**
+     * Magento asks for its table before each part of the work, the database is asked once
+     */
+    public function testATemporaryTableThatIsThereIsNotLookedUpAgain(): void
+    {
+        $this->createProducts();
+        $this->db->createTemporaryTableLike('oc_tmp', self::TABLE, true);
+        $this->db->insert('oc_tmp', ['sku' => 'stays']);
+        $this->db->getProfiler()->setEnabled(true)->clear();
+        $this->db->createTemporaryTableLike('oc_tmp', self::TABLE, true);
+        $queries = array_map(static fn ($query) => $query->getQuery(), $this->db->getProfiler()->getQueryProfiles() ?: []);
+        $this->db->getProfiler()->setEnabled(false);
+
+        $this->assertStringNotContainsString('user_tables', implode("\n", $queries));
+        $this->assertSame(['stays'], $this->db->fetchCol('select "sku" from "oc_tmp"'));
+        $this->db->dropTemporaryTable('oc_tmp');
+        $this->assertFalse($this->db->isTableExists('oc_tmp'));
+        $this->db->createTemporaryTableLike('oc_tmp', self::TABLE, true);
+        $this->assertSame([], $this->db->fetchCol('select "sku" from "oc_tmp"'));
+        $this->db->dropTemporaryTable('oc_tmp');
+    }
+
     public function testAKeyIsAddedToATemporaryTableWithRows(): void
     {
         $this->createProducts();
