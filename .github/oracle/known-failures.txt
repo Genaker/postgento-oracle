@@ -3,7 +3,11 @@
 
 # The test compares the text of the query with MySQL's own SQL
 Magento\Reports\Model\ResourceModel\Review\Product\CollectionTest::testGetSelect
+Magento\Catalog\Model\ResourceModel\Product\CollectionTest::testJoinTable
 Magento\Sales\Model\ResourceModel\Order\Grid\CollectionTest::testAddFieldToFilter
 
 # The test looks for the product as soon as another process has saved it, and does not wait for the search index
 Magento\Catalog\Controller\Adminhtml\Product\Action\Attribute\SaveTest::testSaveActionChangeVisibility
+
+# The query has no ORDER BY, and the test expects the order of the index that MySQL happens to read
+Magento\MediaGallerySynchronizationMetadata\Model\SynchronizeFilesTest::testExecute with data set #1

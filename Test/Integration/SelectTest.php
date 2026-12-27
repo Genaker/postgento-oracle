@@ -671,6 +671,18 @@ class SelectTest extends OracleTestCase
         $this->assertNotEmpty($this->db->fetchAll($other));
     }
 
+    public function testGroupsAreSortedByAColumnThatIsSelectedTwice(): void
+    {
+        $select = $this->from(self::TABLE, ['store_id', 'name'])
+            ->columns(['store_id', 'n' => new \Zend_Db_Expr('COUNT(*)')], 'p')
+            ->group('p.store_id');
+        $stores = array_map('intval', array_column($this->db->fetchAll($select), 'store_id'));
+        $sorted = $stores;
+        sort($sorted);
+        $this->assertNotEmpty($stores);
+        $this->assertSame($sorted, $stores);
+    }
+
     public function testLimitInsideOfAnotherQuery(): void
     {
         $this->db->query(

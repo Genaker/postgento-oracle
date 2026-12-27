@@ -149,7 +149,7 @@ class OracleSelect extends Select
         }
         $isChanged = false;
         foreach ($this->getPart(self::ORDER) ?: [] as $item) {
-            $name = preg_match('/^\s*["`]?(\w+)["`]?(?:\s+(?:asc|desc))?\s*$/i', (string) (is_array($item) ? $item[0] : $item), $match)
+            $name = preg_match('/^\s*(?:["`]?\w+["`]?\s*\.\s*)?["`]?(\w+)["`]?(?:\s+(?:asc|desc))?\s*$/i', (string) (is_array($item) ? $item[0] : $item), $match)
                 ? $match[1] : '';
             foreach (array_slice($last[$name] ?? [], 0, -1) as $key) {
                 unset($columns[$key]);

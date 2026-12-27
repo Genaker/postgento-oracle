@@ -1000,7 +1000,6 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
      */
     private function copyStructure(string $from, string $to, bool $isTemporary): void
     {
-        $this->resetDdlCache($from);
         $columns = array_map(static function (array $column): array {
             if ($column['DEFAULT'] === 'CURRENT_TIMESTAMP') {
                 $column['DEFAULT'] = new \Zend_Db_Expr('CURRENT_TIMESTAMP');
