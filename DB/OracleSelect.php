@@ -111,6 +111,14 @@ class OracleSelect extends Select
     }
 
     /**
+     * Replace the selects of a union
+     */
+    public function setUnionParts(array $union): void
+    {
+        $this->_parts[self::UNION] = $union;
+    }
+
+    /**
      * Replace the groups
      */
     public function setGroupParts(array $group): void

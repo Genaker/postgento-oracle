@@ -2097,9 +2097,13 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
     {
         $table = $this->bareName($table);
         $describe = $this->describeTable($table);
-        $parts = $select->getPart(Select::COLUMNS);
         if (!$fields) {
-            $hasAll = in_array(Select::SQL_WILDCARD, array_column($parts, 1), true);
+            $first = $select;
+            while ($first instanceof Select && $first->getPart(Select::UNION)) {
+                $first = $first->getPart(Select::UNION)[0][0];
+            }
+            $parts = $first instanceof Select ? $first->getPart(Select::COLUMNS) : [];
+            $hasAll = !$parts || in_array(Select::SQL_WILDCARD, array_column($parts, 1), true);
             $fields = array_slice(array_keys($describe), 0, $hasAll ? null : count($parts));
         }
         $fields = array_values($fields);
@@ -2217,6 +2221,15 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
     private function withNames(Select $select, array $fields): string
     {
         $copy = clone $select;
+        $union = $select->getPart(Select::UNION);
+        if ($union && $copy instanceof OracleSelect) {
+            // The first select gives the names to the whole union
+            if ($union[0][0] instanceof Select) {
+                $union[0][0] = $this->withNames($union[0][0], $fields);
+                $copy->setUnionParts($union);
+            }
+            return $copy->assemble();
+        }
         $columns = [];
         foreach ($select->getPart(Select::COLUMNS) as $position => [$table, $column, $alias]) {
             if ($column === Select::SQL_WILDCARD) {
@@ -2224,7 +2237,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
             }
             $columns[] = [$table, $column, $fields[$position] ?? $alias];
         }
-        if (!$columns || !$copy instanceof \Genaker\OracleCompat\DB\OracleSelect) {
+        if (!$columns || !$copy instanceof OracleSelect) {
             return $select->assemble();
         }
         $copy->setColumnParts($columns);

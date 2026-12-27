@@ -64,6 +64,35 @@ class WriteTest extends OracleTestCase
         $this->assertGreaterThan(156, (int) $this->db->fetchOne($this->from(self::TABLE, 'id')->where('sku = ?', 'a')));
     }
 
+    public function testRowsOfAUnionAreCopied(): void
+    {
+        $this->db->insertMultiple(self::TABLE, [['sku' => 'a', 'price' => 1], ['sku' => 'b', 'price' => 2], ['sku' => 'c', 'price' => 3]]);
+        $this->db->createTable(
+            $this->db->newTable('oc_copy')
+                ->addColumn('product_id', 'integer', null, ['nullable' => false, 'primary' => true])
+                ->addColumn('value', 'decimal', '12,4', ['nullable' => false])
+                ->addColumn('source_id', 'integer', null, ['nullable' => false])
+        );
+        $part = fn (int $id) => $this->from(self::TABLE, ['p.id', 'amount' => 'p.price', 'source' => 'p.id'])->where('p.id = ?', $id);
+        $union = fn (int $one, int $two) => $this->db->select()->union([$part($one), $part($two)]);
+        $rows = fn () => $this->db->fetchAll($this->from('oc_copy'));
+
+        $this->db->query($this->db->insertFromSelect($union(1, 2), 'oc_copy'));
+        $this->assertSame([
+            ['product_id' => '1', 'value' => '1.0000', 'source_id' => '1'],
+            ['product_id' => '2', 'value' => '2.0000', 'source_id' => '2'],
+        ], $rows());
+
+        $this->db->update(self::TABLE, ['price' => 20], ['id = ?' => 2]);
+        $this->db->query($this->db->insertFromSelect(
+            $union(2, 3),
+            'oc_copy',
+            ['product_id', 'value', 'source_id'],
+            AdapterInterface::INSERT_ON_DUPLICATE
+        ));
+        $this->assertSame(['1.0000', '20.0000', '3.0000'], array_column($rows(), 'value'));
+    }
+
     public function testIdsCopiedIntoATableAreNotGivenAgain(): void
     {
         $this->db->insertMultiple(self::TABLE, [['sku' => 'a'], ['sku' => 'b'], ['sku' => 'c']]);
