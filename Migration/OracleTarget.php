@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 namespace Genaker\OracleCompat\Migration;
 
+use Genaker\OracleCompat\DB\Connection\Functions;
 use Genaker\OracleCompat\DB\Dialect\Name;
 use Genaker\OracleCompat\DB\Dialect\RowsSql;
 use Genaker\OracleCompat\DB\Engine;
@@ -26,8 +27,6 @@ class OracleTarget
     /** Tables with fewer rows are written as fast with their indexes */
     private const LARGE_TABLE = 2000;
     private const STATEMENTS_BETWEEN_COMMITS = 500;
-    /** What hextoraw() takes: two digits for each byte */
-    private const LONG_BINARY = 32000;
     private const PARENT_NOT_FOUND = 'ORA-02298';
     private const SETTINGS = 'core_config_data';
     private const SEARCH_SETTINGS = "scope = 'default' and regexp_like(path, '^catalog/search/(engine|(opensearch|elasticsearch[0-9]*)_.+)$')";
@@ -39,7 +38,8 @@ class OracleTarget
         private readonly ResourceConnection $resourceConnection,
         private readonly Engine $engine,
         private readonly RowsSql $rowsSql,
-        private readonly IndexTables $indexTables
+        private readonly IndexTables $indexTables,
+        private readonly Functions $functions
     ) {
     }
 
@@ -132,6 +132,8 @@ class OracleTarget
      */
     public function prepare(array $tables): void
     {
+        // For long binary values, if the module was updated and setup:upgrade did not run yet
+        $this->functions->createAll($this->pdo());
         foreach ($this->rows("select table_name, constraint_name from user_constraints where constraint_type = 'R' and status = 'ENABLED'") as [$table, $key]) {
             $this->pdo()->exec(sprintf('alter table "%s" disable constraint "%s"', $table, $key));
         }
@@ -255,17 +257,18 @@ class OracleTarget
     {
         $encoder = new RowEncoder($this->rowsSql, $columns);
         $binary = array_keys(array_filter(
-            array_values($columns),
+            $columns,
             static fn (array $column) => str_contains($column['DATA_TYPE'], 'blob')
         ));
+        $positions = array_flip(array_keys($columns));
         $count = $size = $sent = 0;
-        $lines = [];
-        $send = function () use (&$lines, &$size, &$sent, $table, $columns, $isCommitted): void {
+        $lines = $long = [];
+        $send = function () use (&$lines, &$long, &$size, &$sent, $table, $columns, $isCommitted): void {
             if (!$lines) {
                 return;
             }
-            $this->writeJson($table, $columns, '[' . implode(',', $lines) . ']');
-            $lines = [];
+            $this->writeJson($table, $columns, '[' . implode(',', $lines) . ']', $long);
+            $lines = $long = [];
             $size = 0;
             if ($isCommitted && ++$sent % self::STATEMENTS_BETWEEN_COMMITS === 0) {
                 $this->adapter()->commit();
@@ -275,15 +278,14 @@ class OracleTarget
         foreach ($rows as $row) {
             $values = $encoder->encode($row);
             $count++;
-            foreach ($binary as $position) {
-                if (strlen((string) $values[$position]) > self::LONG_BINARY) {
-                    $this->writeLongBinary($table, $columns, $values);
-                    continue 2;
-                }
-            }
             $line = json_encode($values, JSON_THROW_ON_ERROR);
             if ($size + strlen($line) + 2 > RowsSql::PIECE) {
                 $send();
+            }
+            foreach ($binary as $name) {
+                if (strlen((string) $values[$positions[$name]]) > RowsSql::PIECE) {
+                    $long[$name] = true;
+                }
             }
             $lines[] = $line;
             $size += strlen($line) + 1;
@@ -294,49 +296,18 @@ class OracleTarget
 
     /**
      * Write some rows
+     *
+     * @param string $table
+     * @param array[] $columns
+     * @param string $json
+     * @param array<string, bool> $long Columns with a long binary value
+     * @return void
      */
-    private function writeJson(string $table, array $columns, string $json): void
+    private function writeJson(string $table, array $columns, string $json, array $long): void
     {
-        [$source, $parameters] = $this->rowsSql->fromJson($columns, array_keys($columns), $json);
+        [$source, $parameters] = $this->rowsSql->fromJson($columns, array_keys($columns), $json, $long);
         $names = implode(', ', array_map(Name::quote(...), array_keys($columns)));
         $this->execute(sprintf('insert into %s (%s) select %2$s from (%s)', $this->relation($table), $names, $source), $parameters);
-    }
-
-    /**
-     * Write a row with a binary value that does not fit into one parameter
-     */
-    private function writeLongBinary(string $table, array $columns, array $values): void
-    {
-        $declare = $before = $long = $others = $short = $parameters = [];
-        foreach (array_keys($columns) as $i => $name) {
-            if (!str_contains($columns[$name]['DATA_TYPE'], 'blob') || strlen((string) $values[$i]) <= self::LONG_BINARY) {
-                $others[$name] = $columns[$name];
-                $short[] = $values[$i];
-                continue;
-            }
-            $pieces = str_split($values[$i], RowsSql::PIECE);
-            $long[$name] = "b$i";
-            $declare[] = "b$i blob;";
-            $before[] = "dbms_lob.createtemporary(b$i, true);"
-                . str_repeat(" dbms_lob.append(b$i, to_blob(hextoraw(?)));", count($pieces));
-            array_push($parameters, ...$pieces);
-        }
-        // The other values go as one row of JSON
-        [$source, $sent] = $this->rowsSql->fromJson($others, array_keys($others), json_encode([$short], JSON_THROW_ON_ERROR));
-        $names = array_map(Name::quote(...), [...array_keys($others), ...array_keys($long)]);
-        $selected = [...array_map(Name::quote(...), array_keys($others)), ...array_values($long)];
-        $this->execute(
-            sprintf(
-                'declare %s begin %s insert into %s (%s) select %s from (%s); end;',
-                implode(' ', $declare),
-                implode(' ', $before),
-                $this->relation($table),
-                implode(', ', $names),
-                implode(', ', $selected),
-                $source
-            ),
-            [...$parameters, ...$sent]
-        );
     }
 
     /**

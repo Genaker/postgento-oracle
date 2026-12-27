@@ -1831,12 +1831,9 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         $names = $values = $parameters = [];
         foreach ($row as $name => $value) {
             $names[] = Name::quote((string) $name);
-            if ($value instanceof \Zend_Db_Expr) {
-                $values[] = (string) $value;
-                continue;
-            }
-            $values[] = $this->rowsSql->value($describe[$name] ?? null, '?');
-            $parameters[] = $this->rowsSql->toText($describe[$name] ?? null, $value);
+            $column = $describe[$name] ?? null;
+            [$values[], $sent] = $this->rowsSql->parameter($column, $this->rowsSql->toText($column, $value));
+            array_push($parameters, ...$sent);
         }
         return [$names, $values, $parameters];
     }

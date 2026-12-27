@@ -432,4 +432,21 @@ class WriteTest extends OracleTestCase
         self::assertStringStartsWith('UNQ_PRODUCT_GROUP', $used[0]);
         $this->db->getConnection()->exec('delete from plan_table');
     }
+
+    public function testALongBinaryFileKeepsItsBytes(): void
+    {
+        $files = [1 => random_bytes(16384), random_bytes(300000), 'short', random_bytes(40000)];
+
+        $this->db->insert(self::TABLE, ['id' => 1, 'sku' => 'f1', 'file' => $files[1], 'body' => str_repeat('text', 20000)]);
+        $this->db->insertMultiple(self::TABLE, [
+            ['id' => 2, 'sku' => 'f2', 'file' => $files[2]],
+            ['id' => 3, 'sku' => 'f3', 'file' => $files[3]],
+        ]);
+        $this->db->insert(self::TABLE, ['id' => 4, 'sku' => 'f4']);
+        $this->db->update(self::TABLE, ['file' => $files[4]], 'id = 4');
+        $this->db->insertOnDuplicate(self::TABLE, ['id' => 3, 'sku' => 'f3', 'file' => $files[2]], ['file']);
+        $files[3] = $files[2];
+
+        $this->assertSame($files, $this->db->fetchPairs($this->from(self::TABLE, ['id', 'file'])->order('id')));
+    }
 }

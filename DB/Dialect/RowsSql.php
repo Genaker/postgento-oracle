@@ -23,28 +23,33 @@ class RowsSql
      */
     public function source(array $describe, array $columns, array $rows): array
     {
-        $values = [];
+        $values = $long = [];
         $isPlain = true;
         foreach ($rows as $row) {
             $line = [];
             foreach ($columns as $column) {
                 $value = $row[$column];
                 $isPlain = $isPlain && !$value instanceof \Zend_Db_Expr;
-                $line[] = $this->toText($describe[$column] ?? null, $value);
+                $text = $this->toText($describe[$column] ?? null, $value);
+                if ($this->isLongBinary($describe[$column] ?? null, $text)) {
+                    $long[$column] = true;
+                }
+                $line[] = $text;
             }
             $values[] = $line;
         }
         return $isPlain
-            ? $this->fromJson($describe, $columns, json_encode($values, JSON_THROW_ON_ERROR))
+            ? $this->fromJson($describe, $columns, json_encode($values, JSON_THROW_ON_ERROR), $long)
             : $this->fromDual($describe, $columns, $values);
     }
 
     /**
      * Read the rows from JSON, where each row is a list of values from toText()
      *
+     * @param array<string, bool> $long Binary columns with a value that hextoraw() does not take
      * @return array{string, string[]} SQL and its parameters
      */
-    public function fromJson(array $describe, array $columns, string $json): array
+    public function fromJson(array $describe, array $columns, string $json, array $long = []): array
     {
         $parts = $selected = [];
         foreach ($columns as $position => $column) {
@@ -53,10 +58,11 @@ class RowsSql
             $parts[] = sprintf(
                 "%s %s path '$[%d]' error on error null on empty",
                 $name,
-                in_array($type, self::LONG_TEXT, true) ? 'clob' : 'varchar2(32767)',
+                in_array($type, self::LONG_TEXT, true) || isset($long[$column]) ? 'clob' : 'varchar2(32767)',
                 $position
             );
-            $selected[] = $this->value($describe[$column] ?? null, $name) . ' ' . $name;
+            $selected[] = (isset($long[$column]) ? "blob_from_hex($name)" : $this->value($describe[$column] ?? null, $name))
+                . ' ' . $name;
         }
         $pieces = str_split($json, self::PIECE);
         $sent = count($pieces) === 1 ? '?' : implode(' || ', array_fill(0, count($pieces), 'to_clob(?)'));
@@ -76,10 +82,8 @@ class RowsSql
             $line = [];
             foreach ($columns as $position => $column) {
                 $value = $row[$position];
-                if (!$value instanceof \Zend_Db_Expr) {
-                    $bind[] = $value;
-                }
-                $sql = $value instanceof \Zend_Db_Expr ? (string) $value : $this->value($describe[$column] ?? null, '?');
+                [$sql, $parameters] = $this->parameter($describe[$column] ?? null, $value);
+                array_push($bind, ...$parameters);
                 $line[] = $sql . ' ' . Name::quote($column);
             }
             $selects[] = 'select ' . implode(', ', $line) . ' from dual';
@@ -98,6 +102,33 @@ class RowsSql
         return in_array($column['DATA_TYPE'] ?? '', self::BINARY, true)
             ? bin2hex(EmptyText::toDatabase((string) $value))
             : EmptyText::toDatabase((string) $value);
+    }
+
+    /**
+     * Whether the value has more digits than hextoraw() takes
+     */
+    private function isLongBinary(?array $column, mixed $text): bool
+    {
+        return is_string($text) && strlen($text) > self::PIECE && str_contains($column['DATA_TYPE'] ?? '', 'blob');
+    }
+
+    /**
+     * Get the SQL of one value and its parameters. A long binary value goes in pieces.
+     *
+     * @param array|null $column
+     * @param mixed $text Value from toText()
+     * @return array{string, array}
+     */
+    public function parameter(?array $column, mixed $text): array
+    {
+        if ($text instanceof \Zend_Db_Expr) {
+            return [(string) $text, []];
+        }
+        if (!$this->isLongBinary($column, $text)) {
+            return [$this->value($column, '?'), [$text]];
+        }
+        $pieces = str_split($text, self::PIECE);
+        return ['blob_from_hex(' . implode(' || ', array_fill(0, count($pieces), 'to_clob(?)')) . ')', $pieces];
     }
 
     /**

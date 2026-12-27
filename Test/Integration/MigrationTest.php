@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Genaker\OracleCompat\Test\Integration;
 
+use Genaker\OracleCompat\DB\Connection\Functions;
 use Genaker\OracleCompat\DB\Dialect\RowsSql;
 use Genaker\OracleCompat\DB\Engine;
 use Genaker\OracleCompat\DB\Setup\IndexTables;
@@ -27,7 +28,7 @@ class MigrationTest extends OracleTestCase
         $resource->method('getConnection')->willReturn($this->db);
         $resource->method('getTableName')->willReturnCallback(static fn (string $name) => 'oc_' . $name);
         $resource->method('getTablePrefix')->willReturn('oc_');
-        $this->target = new OracleTarget($resource, $this->createStub(Engine::class), new RowsSql(), new IndexTables());
+        $this->target = new OracleTarget($resource, $this->createStub(Engine::class), new RowsSql(), new IndexTables(), new Functions());
     }
 
     private function copy(string $table, array $names, array $rows, ?callable $check = null): int
@@ -39,6 +40,7 @@ class MigrationTest extends OracleTestCase
     public function testValuesAreTheSameAfterTheCopy(): void
     {
         $this->createProducts();
+        $this->target->prepare(['product' => 3]);
         $file = random_bytes(100000);
         $body = str_repeat("Опис \u{1F600} \"x\"\\\n", 20000);
         $names = ['id', 'sku', 'name', 'price', 'body', 'file', 'day', 'created_at'];

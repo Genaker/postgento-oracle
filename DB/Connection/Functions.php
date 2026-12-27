@@ -6,7 +6,8 @@ declare(strict_types=1);
 namespace Genaker\OracleCompat\DB\Connection;
 
 /**
- * Functions of MySQL that Magento writes in its queries, and Oracle does not have
+ * Functions of MySQL that Magento writes in its queries, and Oracle does not have. BLOB_FROM_HEX is for the adapter:
+ * hextoraw() of Oracle takes at most 32,767 digits.
  */
 class Functions
 {
@@ -14,6 +15,12 @@ class Functions
     private const LOCK = 'sys.dbms_utility.get_hash_value(name_of, 0, 1073741823)';
 
     private const SOURCES = [
+        'BLOB_FROM_HEX' => '(digits clob) return blob is result blob; place number := 1; size_of number; begin'
+            . ' if digits is null then return null; end if;'
+            . ' size_of := dbms_lob.getlength(digits); dbms_lob.createtemporary(result, true);'
+            . ' while place <= size_of loop'
+            . ' dbms_lob.append(result, to_blob(hextoraw(dbms_lob.substr(digits, 32000, place)))); place := place + 32000;'
+            . ' end loop; return result; end;',
         'GET_LOCK' => '(name_of varchar2, seconds number) return number is answer number; begin'
             . ' answer := sys.dbms_lock.request(id => ' . self::LOCK . ', timeout =>'
             . ' case when seconds < 0 then sys.dbms_lock.maxwait else seconds end);'
