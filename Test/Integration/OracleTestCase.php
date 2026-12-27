@@ -104,6 +104,7 @@ abstract class OracleTestCase extends TestCase
             new MysqlFunctions(),
             new \Genaker\OracleCompat\DB\Dialect\AggregateWithSelect(),
             new \Genaker\OracleCompat\DB\Dialect\LongLists(),
+            new \Genaker\OracleCompat\DB\Connection\TemporaryTables(),
             [
                 'host' => getenv('ORACLE_HOST'),
                 'dbname' => getenv('ORACLE_SERVICE'),

@@ -43,7 +43,7 @@ cart, orders, admin, reports, import and export. Magento's own integration tests
   `mediumtext` and `longtext` are `CLOB` and have no such limit.
 - `CREATE` and `ALTER` of a permanent table close the open transaction, as in MySQL. Temporary tables leave it open.
 - Temporary tables are global temporary tables. Two processes can work with one name at the same time, but then they share
-  its columns, and the process that made the table must not drop it inside a transaction while the other still needs it.
+  its columns. The table is dropped when nobody works with it any more.
 - Full text indexes are not created: the search of the admin grids reads all rows with `LIKE`. The catalog search stays in
   OpenSearch.
 - A text over 32,767 bytes cannot be in `GROUP BY`.

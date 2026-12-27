@@ -10,6 +10,7 @@ use Genaker\OracleCompat\DB\Connection\DdlCache;
 use Genaker\OracleCompat\DB\Connection\ExceptionMapper;
 use Genaker\OracleCompat\DB\Connection\Functions;
 use Genaker\OracleCompat\DB\Connection\Sequences;
+use Genaker\OracleCompat\DB\Connection\TemporaryTables;
 use Genaker\OracleCompat\DB\Dialect\BinaryColumns;
 use Genaker\OracleCompat\DB\Dialect\ColumnsAsText;
 use Genaker\OracleCompat\DB\Dialect\AggregateWithSelect;
@@ -104,6 +105,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         private readonly MysqlFunctions $mysqlFunctions,
         private readonly AggregateWithSelect $aggregateWithSelect,
         private readonly LongLists $longLists,
+        private readonly TemporaryTables $temporaryTables,
         array $config = []
     ) {
         parent::__construct($config);
@@ -958,7 +960,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
      */
     public function createTemporaryTableLike($temporaryTableName, $originTableName, $ifNotExists = false)
     {
-        if (!$ifNotExists || !$this->isTableExists($temporaryTableName)) {
+        if (!$ifNotExists || !$this->shareTemporary($temporaryTableName)) {
             $this->makeTemporary($temporaryTableName, fn () => $this->copyStructure($originTableName, $temporaryTableName, true));
         }
         return $this->query('select 1 from dual');
@@ -976,13 +978,32 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         $key = strtoupper($this->bareName($name));
         if (!isset($this->ownTemporary[$key])) {
             $this->dropTemporaryTable($name);
-            if ($this->isTemporary($name)) {
+            if (!$this->temporaryTables->takeAlone($this->getConnection(), $key) && $this->shareTemporary($name)) {
                 return false;
+            }
+            if ($this->isTemporary($name)) {
+                $this->keepTransaction(fn () => $this->remove($name));
             }
         }
         $this->keepTransaction($create);
+        $this->temporaryTables->share($this->getConnection(), $key);
         $this->ownTemporary[$key] = true;
         return true;
+    }
+
+    /**
+     * Use a temporary table that is there already, false if there is none
+     */
+    private function shareTemporary(string $name): bool
+    {
+        if (!$this->isTableExists($name)) {
+            return false;
+        }
+        if (!$this->isTemporary($name)) {
+            return true;
+        }
+        $this->temporaryTables->share($this->getConnection(), $this->bareName($name));
+        return $this->isTemporary($name);
     }
 
     private function isTemporary(string $name): bool
@@ -1078,8 +1099,11 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         if (!$this->isTemporary($tableName)) {
             return true;
         }
+        $isAlone = $this->temporaryTables->takeAlone($this->getConnection(), $this->bareName($tableName));
         try {
-            if ($this->transactionLevel > 0 && isset($this->ownTemporary[strtoupper($this->bareName($tableName))])) {
+            if (!$isAlone) {
+                $this->query('delete from ' . $this->table($tableName));
+            } elseif ($this->transactionLevel > 0 && isset($this->ownTemporary[strtoupper($this->bareName($tableName))])) {
                 // Oracle does not drop a table that the open transaction uses, but gives it another name
                 $dropped = Name::unique('DROPPED');
                 $this->keepTransaction(fn () => $this->ddl(
@@ -1096,6 +1120,8 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
             }
             // Another connection has rows in it, only our own are removed
             $this->query('delete from ' . $this->table($tableName));
+        } finally {
+            $this->temporaryTables->release($this->getConnection(), $this->bareName($tableName));
         }
         $this->forgetTemporary($tableName);
         return true;

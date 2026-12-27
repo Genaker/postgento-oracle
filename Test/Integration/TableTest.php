@@ -199,6 +199,34 @@ class TableTest extends OracleTestCase
         }
     }
 
+    /**
+     * Two processes that rebuild the same index: the table is still empty when the other one drops it
+     */
+    public function testAnEmptyTemporaryTableOfAnotherConnectionStays(): void
+    {
+        $this->createProducts();
+        foreach ([false, true] as $ifNotExists) {
+            foreach ([false, true] as $isInTransaction) {
+                $other = $this->connect();
+                $other->createTemporaryTableLike('oc_tmp', self::TABLE, $ifNotExists);
+                if ($isInTransaction) {
+                    $this->db->beginTransaction();
+                }
+                $this->db->createTemporaryTableLike('oc_tmp', self::TABLE, $ifNotExists);
+                $this->db->dropTemporaryTable('oc_tmp');
+                if ($isInTransaction) {
+                    $this->db->commit();
+                }
+                $other->insert('oc_tmp', ['sku' => 'of the other']);
+                $this->assertSame(['of the other'], $other->fetchCol('select "sku" from "oc_tmp"'));
+
+                $other->dropTemporaryTable('oc_tmp');
+                $this->assertFalse($this->db->isTableExists('oc_tmp'));
+                $other->closeConnection();
+            }
+        }
+    }
+
     public function testAKeyIsAddedToATemporaryTableWithRows(): void
     {
         $this->createProducts();
