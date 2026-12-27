@@ -7,12 +7,16 @@ on:
   workflow_dispatch:
     inputs:
       parts:
-        description: JSON list of the parts to run, "module" or numbers from 1 to 36; empty for all
+        description: JSON list of the parts to run, "module", "browser" or numbers from 1 to 36; empty for all
+        type: string
+  workflow_call:
+    inputs:
+      parts:
         type: string
 permissions:
   contents: read
 concurrency:
-  group: tests-${{ github.ref }}
+  group: tests-${{ github.ref }}-${{ inputs.parts }}
   cancel-in-progress: true
 jobs:
   tests:
@@ -118,7 +122,7 @@ jobs:
           "$MAGENTO_ROOT/vendor/bin/phpunit" -c phpunit.xml.dist --log-junit "$RUNNER_TEMP/junit-module.xml"
 
       - name: Run the tests of Magento
-        if: matrix.part != 'module'
+        if: matrix.part != 'module' && matrix.part != 'browser'
         run: |
           TIMES="$PWD/$MODULE/.github/oracle/test-times.txt" php .github/postgres/prepare-integration.php . "$PART" 36
           php "$MODULE/.github/oracle/install-config.php" "$PWD/dev/tests/integration/etc/install-config-mysql.php"
@@ -140,6 +144,37 @@ jobs:
             timeout -k 30 40m php -d "auto_prepend_file=$times" ../../../vendor/bin/phpunit -c phpunit-postgres.xml --log-junit="$report-again.xml" || true
           fi
 
+      - name: Install a shop on Oracle
+        if: matrix.part == 'browser'
+        run: |
+          bin/magento setup:install --no-interaction \
+            --db-engine=oracle --db-host=127.0.0.1:1521 --db-name=FREEPDB1 --db-user=magento --db-password=magento \
+            --base-url=http://127.0.0.1:8082/ --use-rewrites=1 --backend-frontname=admin \
+            --admin-user=admin --admin-password=Test12345x --admin-email=admin@example.com \
+            --admin-firstname=Admin --admin-lastname=User \
+            --search-engine=opensearch --opensearch-host=127.0.0.1 --opensearch-port=9200
+          bin/magento setup:db:status
+          bin/magento setup:di:compile
+          bin/magento setup:static-content:deploy -f en_US --theme Magento/luma --theme Magento/backend
+          php dev/tests/browser/shop-data.php
+
+      # The same tests of the storefront and the admin as on Postgres. The runner has Chrome
+      - name: Browser tests
+        if: matrix.part == 'browser'
+        working-directory: dev/tests/browser
+        run: npm ci --no-fund --no-audit && npm test
+
+      - uses: actions/upload-artifact@v4
+        if: failure() && matrix.part == 'browser'
+        with:
+          name: browser-tests
+          path: |
+            dev/tests/browser/playwright-report
+            dev/tests/browser/test-results
+            var/log
+            var/report
+          if-no-files-found: ignore
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -153,7 +188,7 @@ jobs:
   summary:
     name: Summary
     needs: tests
-    if: always()
+    if: always() && inputs.parts != '["browser"]'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

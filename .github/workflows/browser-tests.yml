@@ -1,0 +1,15 @@
+# A visitor and an administrator use a whole shop on Oracle in a browser: the last check before a release.
+# During development the tests of tests.yml are enough. Start this one by hand when needed.
+name: Browser tests on Oracle
+on:
+  push:
+    branches: ["main"]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  shop:
+    uses: ./.github/workflows/tests.yml
+    with:
+      parts: '["browser"]'
