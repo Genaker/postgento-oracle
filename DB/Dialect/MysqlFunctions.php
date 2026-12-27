@@ -15,6 +15,10 @@ class MysqlFunctions
 
     private const CONDITION = '/[<>=]|\b(?:is|like|in|between|and|or|not|exists)\b/i';
 
+    /** Words of three letters and more that InnoDB does not search */
+    private const USUAL_WORDS = ['about', 'are', 'com', 'for', 'from', 'how', 'that', 'the', 'this', 'was', 'what', 'when',
+        'where', 'who', 'will', 'with', 'und', 'www'];
+
     private const TEXT_SEARCH = '/\bMATCH\s*\(([^()]*)\)\s*AGAINST\s*\(\s*(\'(?:[^\']|\'\')*\'|chr\(0\))(\s+(?:IN|WITH)\b[^)]*)?\s*\)/i';
 
     /** A text, then what MySQL alone writes without the brackets of a function */
@@ -73,13 +77,32 @@ class MysqlFunctions
     }
 
     /**
-     * Search words in columns. A part of a word is found too, and every word must be in one of the columns.
+     * A column can be a whole condition in MySQL: a text is the number it starts with, and 0 is false
+     */
+    public function textConditions(string $sql): string
+    {
+        $name = '(?:"?\w+"?\.)?"?[a-z_]\w*"?';
+        return (string) preg_replace(
+            '/\'(?:[^\']|\'\')*\'(*SKIP)(*FAIL)|\bBETWEEN\s+\S+\s+AND\b(*SKIP)(*FAIL)'
+            . '|(\b(?:WHERE|AND|OR|NOT|ON|WHEN|HAVING)\s*\(\s*|\b(?:WHERE|AND|OR|WHEN|HAVING)\s+)(?!NOT\b|EXISTS\b)(' . $name . ')'
+            . '(?=\s*(?:\)|$|(?:AND|OR|THEN|GROUP|ORDER|FETCH)\b))/i',
+            "$1nvl(to_number(regexp_substr($2, '^\s*[-+]?\d+(\.\d+)?')), 0) <> 0",
+            $sql
+        );
+    }
+
+    /**
+     * Search words in columns.
      *
-     * With a mode (synonyms) one word is enough, and the signs of the mode are not searched.
+     * Without a mode (lists of the admin) a part of a word is found too, and every word must be in one of the columns.
+     * With a mode (synonyms) it is as in MySQL: one word is enough, and only whole words are found.
      */
     private function search(array $columns, string $text, string $mode): string
     {
-        $words = preg_split($mode === '' ? '/\s+/' : '/[\s+\-<>()~*"@]+/', $text, -1, PREG_SPLIT_NO_EMPTY);
+        if ($mode !== '') {
+            return $this->searchWholeWords($columns, $text);
+        }
+        $words = preg_split('/\s+/', $text, -1, PREG_SPLIT_NO_EMPTY);
         $conditions = [];
         foreach ($words as $word) {
             $word = "'%" . addcslashes($word, '%_\\') . "%' ESCAPE '\\'";
@@ -88,7 +111,26 @@ class MysqlFunctions
                 array_map(static fn (string $column) => trim($column) . ' LIKE ' . $word, $columns)
             ) . ')';
         }
-        return $conditions ? '(' . implode($mode === '' ? ' AND ' : ' OR ', $conditions) . ')' : '(1 = 0)';
+        return $conditions ? '(' . implode(' AND ', $conditions) . ')' : '(1 = 0)';
+    }
+
+    /**
+     * MySQL does not keep words shorter than three letters and the most usual words in its index
+     */
+    private function searchWholeWords(array $columns, string $text): string
+    {
+        $words = array_filter(
+            preg_split('/[^\p{L}\p{N}_]+/u', $text, -1, PREG_SPLIT_NO_EMPTY),
+            static fn (string $word): bool => mb_strlen($word) > 2 && !in_array(mb_strtolower($word), self::USUAL_WORDS, true)
+        );
+        if (!$words) {
+            return '(1 = 0)';
+        }
+        $pattern = "'(^|[^[:alnum:]_])(" . implode('|', array_unique($words)) . ")([^[:alnum:]_]|$)', 'i'";
+        return '(' . implode(
+            ' OR ',
+            array_map(static fn (string $column) => 'REGEXP_LIKE(' . trim($column) . ", $pattern)", $columns)
+        ) . ')';
     }
 
     /**

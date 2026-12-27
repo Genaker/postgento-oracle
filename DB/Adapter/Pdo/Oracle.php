@@ -229,6 +229,12 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
                     return $this->queryCorrected($corrected, $bind, $others);
                 }
             }
+            if ($code === ExceptionMapper::NOT_A_CONDITION) {
+                $corrected = $this->mysqlFunctions->textConditions($sql);
+                if ($corrected !== $sql) {
+                    return $this->queryCorrected($corrected, $bind, $others);
+                }
+            }
             if (in_array($code, ExceptionMapper::NOT_A_NUMBER, true)) {
                 [$corrected, $correctedBind] = $this->mixedComparison->correct($sql, $bind, $this->describeTable(...));
                 if ($corrected !== $sql || $correctedBind !== $bind) {
@@ -566,6 +572,14 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
             . ($likeCondition === null ? '' : $this->quoteInto(' where lower(table_name) like ?', $likeCondition))
             . ' order by table_name'
         );
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function listTables()
+    {
+        return $this->getTables();
     }
 
     /**

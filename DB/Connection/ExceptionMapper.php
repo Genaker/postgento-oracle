@@ -29,6 +29,8 @@ class ExceptionMapper
     ];
 
     /** The column is used in an index with an expression, so its type cannot be changed */
+    /** A text that is a whole condition */
+    public const NOT_A_CONDITION = 61800;
     public const COLUMN_IN_EXPRESSION = 30556;
 
     /** The column has a copy for triggers, see Oracle::createTrigger() */

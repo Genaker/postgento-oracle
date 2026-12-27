@@ -108,6 +108,39 @@ class SelectTest extends OracleTestCase
         ));
     }
 
+    public function testSynonymsAreWholeWords(): void
+    {
+        $this->db->update(self::TABLE, ['name' => 'british,english'], ['id = ?' => 1]);
+        $this->db->update(self::TABLE, ['name' => 'big,huge,Enormous'], ['id = ?' => 2]);
+        $this->db->update(self::TABLE, ['name' => 'природній,Київ'], ['id = ?' => 3]);
+        $find = fn (string $words): array => $this->db->fetchCol(
+            $this->from(self::TABLE, ['id'])->where('MATCH (name) AGAINST (? IN BOOLEAN MODE)', $words)->order('id')
+        );
+        $this->assertSame(['2'], $find('universe is enormous'));
+        $this->assertSame(['1', '2'], $find('+English huge*'));
+        $this->assertSame(['3'], $find("київ o'n"));
+        $this->assertSame([], $find('engl is the'));
+    }
+
+    public function testATextColumnIsACondition(): void
+    {
+        $this->db->update(self::TABLE, ['name' => null]);
+        foreach ([1 => '100000001', 2 => '0', 3 => 'blue', 4 => '7 days'] as $id => $name) {
+            $this->db->update(self::TABLE, ['name' => $name], ['id = ?' => $id]);
+        }
+        $this->assertSame(['1', '4'], $this->db->fetchCol($this->from(self::TABLE, ['id'])->where('name', 'x')->order('id')));
+        $this->assertSame(
+            ['4'],
+            $this->db->fetchCol($this->from(self::TABLE, ['id'])->where('id > 1 AND name')->order('id'))
+        );
+    }
+
+    public function testNamesOfTablesAreInSmallLetters(): void
+    {
+        $this->assertContains(self::TABLE, $this->db->listTables());
+        $this->assertSame($this->db->getTables(), $this->db->listTables());
+    }
+
     public function testDeleteWithALimit(): void
     {
         $delete = 'DELETE FROM `oc_product` WHERE id < 6 LIMIT 3';
