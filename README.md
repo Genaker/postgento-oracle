@@ -39,13 +39,13 @@ cart, orders, admin, reports, import and export. Magento's own integration tests
 - The database needs `MAX_STRING_SIZE=EXTENDED`: columns `text` are `varchar2(32767)`. A longer text gives an error;
   `mediumtext` and `longtext` are `CLOB` and have no such limit.
 - `CREATE` and `ALTER` of a permanent table close the open transaction, as in MySQL. Temporary tables leave it open.
-- Temporary tables are global temporary tables: two processes cannot create one with the same name at the same time.
+- Temporary tables are global temporary tables. Two processes can work with one name at the same time, but then they share
+  its columns, and the process that made the table must not drop it inside a transaction while the other still needs it.
 - Full text indexes are not created: the search of the admin grids reads all rows with `LIKE`. The catalog search stays in
   OpenSearch.
 - A text over 32,767 bytes cannot be in `GROUP BY`.
 - This module and the one for Postgres cannot be in the same shop yet.
 - Reports that read the tables directly see an empty text as `chr(0)`.
-
 - Magento writes many values into the SQL itself, and Oracle prepares such a query for each value again: about 1.7 ms for a
   row by its key, and 0.75 ms with a parameter. `cursor_sharing=force` did not change that.
 

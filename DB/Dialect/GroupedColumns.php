@@ -50,11 +50,29 @@ class GroupedColumns
     }
 
     /**
+     * GROUP BY website_id takes the selected column when several tables have it, Oracle calls the name ambiguous
+     */
+    private function groupsWithTable(OracleSelect $select): array
+    {
+        $tables = [];
+        foreach ($select->getPart(Select::COLUMNS) as [$table, $column, $alias]) {
+            if (is_string($column) && $table && ($alias ?? $column) === $column) {
+                $tables[$column] ??= $table;
+            }
+        }
+        return array_map(
+            static fn ($item) => is_string($item) && isset($tables[$item]) ? $tables[$item] . '.' . $item : $item,
+            $select->getPart(Select::GROUP)
+        );
+    }
+
+    /**
      * Adjust the columns, the conditions of the groups and the sorting
      */
     public function adjust(OracleSelect $select): void
     {
         $adapter = $select->getConnection();
+        $select->setGroupParts($this->groupsWithTable($select));
         $grouped = [];
         foreach ($select->getPart(Select::GROUP) as $item) {
             $grouped[] = $item instanceof \Zend_Db_Expr ? (string) $item : $adapter->quoteIdentifier($item);

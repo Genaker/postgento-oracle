@@ -132,6 +132,50 @@ class TableTest extends OracleTestCase
     }
 
     /**
+     * In MySQL a temporary table belongs to its connection, and nothing is left of it when a process is killed
+     */
+    public function testATemporaryTableOfAnotherConnection(): void
+    {
+        $this->createProducts();
+        $this->addProducts();
+        $make = [
+            fn ($db) => $db->createTemporaryTableLike('oc_tmp', self::TABLE),
+            fn ($db) => $db->createTemporaryTable(
+                $db->newTable('oc_tmp')->addColumn('sku', Table::TYPE_TEXT, 20, [])
+            ),
+            fn ($db) => $db->createTemporaryTableFromSelect('oc_tmp', ['PRIMARY KEY("sku")'], $this->from(self::TABLE, ['sku'])),
+        ];
+        foreach ($make as $create) {
+            foreach ([false, true] as $isInTransaction) {
+                $other = $this->connect();
+                $create($other);
+                $other->insert('oc_tmp', ['sku' => 'of the other']);
+
+                if ($isInTransaction) {
+                    $this->db->beginTransaction();
+                }
+                $create($this->db);
+                $this->db->insert('oc_tmp', ['sku' => 'mine']);
+                $this->assertNotContains('of the other', $this->db->fetchCol('select "sku" from "oc_tmp"'));
+                $this->assertContains('of the other', $other->fetchCol('select "sku" from "oc_tmp"'));
+                $this->db->dropTemporaryTable('oc_tmp');
+                if ($isInTransaction) {
+                    $this->db->commit();
+                }
+                $this->assertContains('of the other', $other->fetchCol('select "sku" from "oc_tmp"'));
+
+                // The other process ends without DROP, the table is made again
+                $other->closeConnection();
+                $create($this->db);
+                $this->db->insert('oc_tmp', ['sku' => 'mine']);
+                $this->assertContains('mine', $this->db->fetchCol('select "sku" from "oc_tmp"'));
+                $this->db->dropTemporaryTable('oc_tmp');
+                $this->assertFalse($this->db->isTableExists('oc_tmp'));
+            }
+        }
+    }
+
+    /**
      * As in MySQL, work with temporary tables does not end the open transaction
      */
     public function testTemporaryTablesLeaveTheTransactionOpen(): void

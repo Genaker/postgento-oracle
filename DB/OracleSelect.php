@@ -110,6 +110,14 @@ class OracleSelect extends Select
     }
 
     /**
+     * Replace the groups
+     */
+    public function setGroupParts(array $group): void
+    {
+        $this->_parts[self::GROUP] = $group;
+    }
+
+    /**
      * Replace the conditions of the groups
      */
     public function setHavingParts(array $having): void

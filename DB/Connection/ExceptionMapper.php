@@ -66,6 +66,8 @@ class ExceptionMapper
     public const COMMITTED_WITH_OPEN_LOB = 22297;
 
     public const TEMPORARY_TABLE_IN_USE = 14452;
+    /** A temporary table with rows of another connection cannot be dropped or renamed */
+    public const USED_BY_OTHERS = [14450, 14452, 14462];
 
     /** Another transaction, here the one around it, has changed the table */
     public const USED_BY_TRANSACTION = [54, 60];

@@ -141,6 +141,19 @@ class SelectTest extends OracleTestCase
         $this->assertSame($this->db->getTables(), $this->db->listTables());
     }
 
+    public function testAGroupIsTheSelectedColumnWhenSeveralTablesHaveIt(): void
+    {
+        $select = $this->db->select()
+            ->from(['p' => self::TABLE], ['store_id', 'n' => 'COUNT(*)'])
+            ->join(['o' => self::TABLE], 'o.id = p.id', [])
+            ->group('store_id')
+            ->order('store_id');
+        $this->assertSame(
+            $this->db->fetchPairs('select store_id, count(*) from oc_product group by store_id order by store_id'),
+            $this->db->fetchPairs($select)
+        );
+    }
+
     public function testDeleteWithALimit(): void
     {
         $delete = 'DELETE FROM `oc_product` WHERE id < 6 LIMIT 3';

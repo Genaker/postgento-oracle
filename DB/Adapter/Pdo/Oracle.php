@@ -68,6 +68,8 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
     private bool $isOwnWrite = false;
     /** Changes of temporary tables run in a transaction of their own */
     private bool $isTransactionKept = false;
+    /** @var bool[] Temporary tables that this connection made */
+    private array $ownTemporary = [];
     /** @var string[] Temporary tables to remove after the transaction */
     private array $dropped = [];
     /** @var array<string, array<int, string>> SQL to run when the first one ends with an error, by its number */
@@ -899,7 +901,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
      */
     public function createTemporaryTable(Table $table)
     {
-        $this->keepTransaction(fn () => $this->create($this->tableSql->create($table, true)));
+        $this->makeTemporary($table->getName(), fn () => $this->create($this->tableSql->create($table, true)));
         $this->resetDdlCache($table->getName());
         return $this->query('select 1 from dual');
     }
@@ -910,9 +912,38 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
     public function createTemporaryTableLike($temporaryTableName, $originTableName, $ifNotExists = false)
     {
         if (!$ifNotExists || !$this->isTableExists($temporaryTableName)) {
-            $this->keepTransaction(fn () => $this->copyStructure($originTableName, $temporaryTableName, true));
+            $this->makeTemporary($temporaryTableName, fn () => $this->copyStructure($originTableName, $temporaryTableName, true));
         }
         return $this->query('select 1 from dual');
+    }
+
+    /**
+     * Create a temporary table that a stopped process may have left
+     *
+     * In MySQL such a table is gone with its connection. In Oracle only the rows are, the empty table stays for everyone.
+     *
+     * @return bool False if another connection works with this table now. Then both use it, each sees only its own rows.
+     */
+    private function makeTemporary(string $name, callable $create): bool
+    {
+        $key = strtoupper($this->bareName($name));
+        if (!isset($this->ownTemporary[$key])) {
+            $this->dropTemporaryTable($name);
+            if ($this->isTemporary($name)) {
+                return false;
+            }
+        }
+        $this->keepTransaction($create);
+        $this->ownTemporary[$key] = true;
+        return true;
+    }
+
+    private function isTemporary(string $name): bool
+    {
+        return (bool) $this->fetchOne(
+            "select count(*) from user_tables where table_name = :of_table and temporary = 'Y'",
+            ['of_table' => strtoupper($this->bareName($name))]
+        );
     }
 
     /**
@@ -998,21 +1029,29 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
     public function dropTemporaryTable($tableName, $schemaName = null)
     {
         // Core also calls this with names of permanent tables, which must stay.
-        $isTemporary = $this->fetchOne(
-            "select count(*) from user_tables where table_name = :of_table and temporary = 'Y'",
-            ['of_table' => strtoupper($this->bareName($tableName))]
-        );
-        if ($isTemporary && $this->transactionLevel > 0) {
-            // Oracle does not drop a table that the open transaction uses, but gives it another name
-            $dropped = Name::unique('DROPPED');
-            $this->keepTransaction(fn () => $this->ddl(
-                'alter table ' . $this->table($tableName) . ' rename to ' . Name::quote($dropped)
-            ));
-            $this->dropped[] = $dropped;
-            $this->resetDdlCache($tableName);
-        } elseif ($isTemporary) {
-            $this->remove($tableName);
+        if (!$this->isTemporary($tableName)) {
+            return true;
         }
+        try {
+            if ($this->transactionLevel > 0 && isset($this->ownTemporary[strtoupper($this->bareName($tableName))])) {
+                // Oracle does not drop a table that the open transaction uses, but gives it another name
+                $dropped = Name::unique('DROPPED');
+                $this->keepTransaction(fn () => $this->ddl(
+                    'alter table ' . $this->table($tableName) . ' rename to ' . Name::quote($dropped)
+                ));
+                $this->dropped[] = $dropped;
+                $this->resetDdlCache($tableName);
+            } else {
+                $this->keepTransaction(fn () => $this->remove($tableName));
+            }
+        } catch (\Exception $e) {
+            if (!in_array($this->exceptionMapper->code($e), ExceptionMapper::USED_BY_OTHERS, true)) {
+                throw $e;
+            }
+            // Another connection has rows in it, only our own are removed
+            $this->query('delete from ' . $this->table($tableName));
+        }
+        $this->forgetTemporary($tableName);
         return true;
     }
 
@@ -1026,11 +1065,17 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         return true;
     }
 
+    private function forgetTemporary(string $name): void
+    {
+        unset($this->ownTemporary[strtoupper($this->bareName($name))]);
+    }
+
     /**
      * Drop a table with its sequence
      */
     private function remove(string $tableName): void
     {
+        $this->forgetTemporary($tableName);
         $this->resetDdlCache($tableName);
         $sequence = $this->identity($this->bareName($tableName))['SEQUENCE'] ?? null;
         $drop = 'drop table if exists ' . $this->table($tableName) . ' cascade constraints purge';
@@ -2398,7 +2443,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         // Parameters are not allowed in CREATE TABLE.
         $source = $this->withValues((string) $select, $select->getBind());
         $table = Name::quote($name);
-        $this->keepTransaction(function () use ($table, $source) {
+        $isNew = $this->makeTemporary($name, function () use ($table, $source) {
             $this->ddl("create global temporary table $table on commit preserve rows as select * from ($source) where 1 = 0");
         });
         $hint = '';
@@ -2407,10 +2452,16 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
             if (!preg_match('/^(PRIMARY KEY|UNIQUE)?.*?\(([^()]+)\)$/is', $statement, $match)) {
                 throw new \InvalidArgumentException('Unknown index: ' . $statement);
             }
-            $index = Name::quote(Name::unique('IDX_' . $name));
-            $sql = sprintf('create %sindex %s on %s (%s)', $match[1] === '' ? '' : 'unique ', $index, $table, $match[2]);
-            $this->keepTransaction(fn () => $this->ddl($sql));
+            if ($isNew) {
+                $index = Name::quote(Name::unique('IDX_' . $name));
+                $sql = sprintf('create %sindex %s on %s (%s)', $match[1] === '' ? '' : 'unique ', $index, $table, $match[2]);
+                $this->keepTransaction(fn () => $this->ddl($sql));
+            }
             if ($match[1] !== '' && $hint === '') {
+                $index = Name::quote((string) $this->fetchOne(
+                    "select min(index_name) from user_indexes where uniqueness = 'UNIQUE' and table_name = :of_table",
+                    ['of_table' => strtoupper($name)]
+                ));
                 // MySQL keeps one row for each key: CREATE TABLE ... IGNORE.
                 $hint = "/*+ IGNORE_ROW_ON_DUPKEY_INDEX($table, $index) */ ";
             }
