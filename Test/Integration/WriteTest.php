@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Genaker\OracleCompat\Test\Integration;
 
+use Genaker\OracleCompat\DB\Dialect\RowsSql;
 use Magento\Framework\DB\Adapter\AdapterInterface;
 use Magento\Framework\DB\Adapter\DuplicateException;
 
@@ -403,5 +404,32 @@ class WriteTest extends OracleTestCase
             $row = $this->db->fetchRow($this->from('oc_not_null')->where('id = ?', $id));
             $this->assertSame(['id' => (string) $id, 'number' => '0.0000', 'note' => ''], $row);
         }
+    }
+
+    /**
+     * The stock index: Oracle knew the table as empty and read all rows of the stock for each product
+     */
+    public function testRowsAreFoundByTheirKeyThoughOracleThinksTheTableIsEmpty(): void
+    {
+        $this->db->addIndex(self::PRICE, 'IDX_GROUP', ['group_id']);
+        $this->db->query("begin dbms_stats.gather_table_stats(user, 'OC_PRICE'); end;");
+        [$source] = (new RowsSql())->source($this->db->describeTable(self::PRICE), ['group_id', 'product_id'], [[
+            'group_id' => 1, 'product_id' => 1,
+        ]]);
+        $sql = (new RowsSql())->merge(
+            self::PRICE,
+            str_replace('?', "'[[1,1]]'", $source),
+            ['group_id', 'product_id'],
+            [['product_id', 'group_id']],
+            []
+        );
+
+        $this->db->getConnection()->exec('explain plan for ' . $sql);
+
+        $used = $this->db->fetchCol(
+            "select object_name from plan_table where operation = 'INDEX' order by timestamp desc fetch first 1 row only"
+        );
+        self::assertStringStartsWith('UNQ_PRODUCT_GROUP', $used[0]);
+        $this->db->getConnection()->exec('delete from plan_table');
     }
 }

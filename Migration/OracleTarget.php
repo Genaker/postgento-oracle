@@ -10,6 +10,7 @@ namespace Genaker\OracleCompat\Migration;
 use Genaker\OracleCompat\DB\Dialect\Name;
 use Genaker\OracleCompat\DB\Dialect\RowsSql;
 use Genaker\OracleCompat\DB\Engine;
+use Genaker\OracleCompat\DB\Setup\IndexTables;
 use Magento\Framework\App\ResourceConnection;
 use Magento\Framework\DB\Adapter\AdapterInterface;
 
@@ -37,7 +38,8 @@ class OracleTarget
     public function __construct(
         private readonly ResourceConnection $resourceConnection,
         private readonly Engine $engine,
-        private readonly RowsSql $rowsSql
+        private readonly RowsSql $rowsSql,
+        private readonly IndexTables $indexTables
     ) {
     }
 
@@ -401,6 +403,8 @@ class OracleTarget
     public function finish(): void
     {
         $this->pdo()->exec('update ' . $this->relation('indexer_state') . " set status = 'invalid'");
+        // They are empty now, and the indexers will fill them
+        $this->indexTables->forgetStatistics($this->adapter());
         $this->pdo()->exec("begin dbms_stats.gather_schema_stats(user, options => 'GATHER AUTO'); end;");
         $this->adapter()->resetDdlCache();
     }

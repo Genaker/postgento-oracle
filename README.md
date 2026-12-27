@@ -58,6 +58,11 @@ cart, orders, admin, reports, import and export. Magento's own integration tests
 - A list of more than 50 ids in `IN (...)` is sent as one JSON value. Oracle needed 43 seconds to prepare one query of the
   category index with a long list; now the whole index of a shop with 2,000 products takes 1 to 2 seconds.
 
+- Oracle plans a query by the numbers of rows that it saved earlier. The tables of the indexers are often empty at that
+  moment, and then the price index of 125,000 products took more than 10 minutes. So `setup:upgrade` removes these numbers
+  for such tables and locks them, and Oracle looks into the table instead: 47 seconds. Leave the parameter
+  `optimizer_dynamic_sampling` at its default, 2, or higher.
+
 ## Installation
 
 ```bash

@@ -127,7 +127,10 @@ class RowsSql
                 $key
             ));
         }
-        return $this->mergeOn($table, $source, $columns, implode(' or ', $conditions), $updates);
+        // Oracle often plans the first MERGE while the table is empty. It then takes any index, even one where all rows have
+        // the same value, and keeps this plan when the table has grown. So it is told which index has the key.
+        $hint = count($keys) === 1 ? sprintf(' /*+ index(t (%s)) */', strtoupper(implode(' ', reset($keys)))) : '';
+        return $this->mergeOn($table, $source, $columns, implode(' or ', $conditions), $updates, $hint);
     }
 
     /**
@@ -147,15 +150,22 @@ class RowsSql
         return $this->mergeOn($table, $source, $columns, 't.rowid = s.stored_rowid', $updates);
     }
 
-    private function mergeOn(string $table, string $source, array $columns, string $condition, array $updates): string
-    {
+    private function mergeOn(
+        string $table,
+        string $source,
+        array $columns,
+        string $condition,
+        array $updates,
+        string $hint = ''
+    ): string {
         $set = [];
         foreach ($updates as $column => $sql) {
             $set[] = 't.' . Name::quote($column) . ' = ' . $sql;
         }
         $names = array_map(Name::quote(...), $columns);
         return sprintf(
-            'merge into %s t using (%s) s on (%s)%s when not matched then insert (%s) values (s.%s)',
+            'merge%s into %s t using (%s) s on (%s)%s when not matched then insert (%s) values (s.%s)',
+            $hint,
             Name::quote($table),
             $source,
             $condition,

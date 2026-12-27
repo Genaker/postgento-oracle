@@ -6,6 +6,7 @@ namespace Genaker\OracleCompat\Test\Integration;
 
 use Genaker\OracleCompat\DB\Dialect\RowsSql;
 use Genaker\OracleCompat\DB\Engine;
+use Genaker\OracleCompat\DB\Setup\IndexTables;
 use Genaker\OracleCompat\Migration\MysqlSource;
 use Genaker\OracleCompat\Migration\OracleTarget;
 use Genaker\OracleCompat\Migration\Progress;
@@ -26,7 +27,7 @@ class MigrationTest extends OracleTestCase
         $resource->method('getConnection')->willReturn($this->db);
         $resource->method('getTableName')->willReturnCallback(static fn (string $name) => 'oc_' . $name);
         $resource->method('getTablePrefix')->willReturn('oc_');
-        $this->target = new OracleTarget($resource, $this->createStub(Engine::class), new RowsSql());
+        $this->target = new OracleTarget($resource, $this->createStub(Engine::class), new RowsSql(), new IndexTables());
     }
 
     private function copy(string $table, array $names, array $rows, ?callable $check = null): int
