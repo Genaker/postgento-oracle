@@ -190,6 +190,7 @@ class TableTest extends OracleTestCase
 
                 // The other process ends without DROP, the table is made again
                 $other->closeConnection();
+                $this->waitUntilNobodyUses('oc_tmp');
                 $create($this->db);
                 $this->db->insert('oc_tmp', ['sku' => 'mine']);
                 $this->assertContains('mine', $this->db->fetchCol('select "sku" from "oc_tmp"'));
@@ -197,6 +198,22 @@ class TableTest extends OracleTestCase
                 $this->assertFalse($this->db->isTableExists('oc_tmp'));
             }
         }
+    }
+
+    /**
+     * Oracle ends a session a moment after its connection is closed, until then the table counts as used
+     */
+    private function waitUntilNobodyUses(string $table): void
+    {
+        $tables = new \Genaker\OracleCompat\DB\Connection\TemporaryTables(new \Genaker\OracleCompat\DB\Connection\Functions());
+        for ($attempt = 0; $attempt < 100; $attempt++) {
+            if ($tables->takeAlone($this->db->getConnection(), $table)) {
+                $tables->release($this->db->getConnection(), $table);
+                return;
+            }
+            usleep(100000);
+        }
+        $this->fail("Oracle did not end the other session in 10 seconds, $table is still in use");
     }
 
     /**
