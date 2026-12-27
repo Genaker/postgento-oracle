@@ -63,7 +63,7 @@ class OrderSearch
                 'create index %s on %s (%s)',
                 Name::quote($name . self::INDEX),
                 Name::quote($name),
-                $this->texts('')
+                strtoupper($this->texts(''))
             ));
         }
     }
@@ -97,13 +97,16 @@ class OrderSearch
         if ($columns !== $expected || !$isPart || !$isEscaped || !preg_match($table, $sql)) {
             return null;
         }
-        return $this->texts($alias === '' ? '' : Name::quote($alias) . '.') . " LIKE lower($pattern)" . ($parts[0][4] ?? '');
+        return $this->texts($alias === '' ? '' : '"' . $alias . '".') . " LIKE lower($pattern)" . ($parts[0][4] ?? '');
     }
 
+    /**
+     * The names are in small letters, as Magento writes them: capital ones would come back in the result, see SqlText
+     */
     private function texts(string $prefix): string
     {
         return 'lower(' . implode(self::SEPARATOR, array_map(
-            static fn (string $column): string => $prefix . Name::quote($column) . ' collate binary',
+            static fn (string $column): string => $prefix . '"' . $column . '" collate binary',
             self::COLUMNS
         )) . ')';
     }

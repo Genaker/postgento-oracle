@@ -58,6 +58,13 @@ class OrderSearchTest extends OracleTestCase
         ];
     }
 
+    public function testTheOrdersHaveTheNamesOfTheirFields(): void
+    {
+        $rows = $this->db->fetchAll($this->select('%smith%')->reset('columns')->columns('*'));
+        $this->assertSame(['entity_id', ...self::COLUMNS], array_keys($rows[0]));
+        $this->assertSame('John Smith', $rows[0]['billing_name']);
+    }
+
     public function testTheIndexAnswersTheSearch(): void
     {
         (new OrderSearch())->createIndex($this->db, self::GRID);
