@@ -719,4 +719,22 @@ class SelectTest extends OracleTestCase
         $count = 'SELECT COUNT(*) FROM (' . $this->from(self::TABLE, 'id')->where("p.sku <> ')'")->limit(2) . ') AS c';
         $this->assertSame('2', $this->db->fetchOne($count));
     }
+
+    public function testReadsAfterTheLastRow(): void
+    {
+        $statement = $this->db->query($this->from(self::TABLE, 'id')->where('p.id = 1')->order('id'));
+        $this->assertSame(['id' => '1'], $statement->fetch());
+        $this->assertSame([false, false, false], [$statement->fetch(), $statement->fetch(), $statement->fetchColumn()]);
+        $this->assertSame([], $statement->fetchAll());
+    }
+
+    public function testQueriesThatDifferOnlyInTheirValues(): void
+    {
+        $mark = 'M' . random_int(100000, 999999);
+        foreach ([1, 2, 3] as $id) {
+            $select = $this->from(self::TABLE, ['part' => new \Zend_Db_Expr("SUBSTR(p.sku, 1, 4)"), $mark => new \Zend_Db_Expr('COUNT(*)')])
+                ->where('p.id <= ?', $id)->group(new \Zend_Db_Expr("SUBSTR(p.sku, 1, 4)"));
+            $this->assertSame(['part' => 'SKU-', $mark => (string) $id], $this->db->fetchRow($select));
+        }
+    }
 }
