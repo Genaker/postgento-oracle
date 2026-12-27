@@ -3,7 +3,7 @@
 An adapter that lets Magento keep its data in Oracle Database 23ai or newer. It is a separate module: if Oracle is chosen
 in `env.php`, this module works; other databases are not touched.
 
-**State: early, only for tests.** `setup:install` runs to its end, and the shop works with Magento's sample data: storefront,
+**State: in development, not for real shops yet.** `setup:install` runs to its end, and the shop works with Magento's sample data: storefront,
 cart, orders, admin, reports, import and export. Magento's own integration tests are the current step.
 
 | Step | State |
@@ -12,7 +12,7 @@ cart, orders, admin, reports, import and export. Magento's own integration tests
 | Empty text and `NULL` | done |
 | `setup:install`, `setup:upgrade` (declarative schema) | done, no differences to `db_schema.xml` in 360 tables |
 | Indexers, catalog, cart, orders, admin | done with 2,046 products of the sample data |
-| Magento's integration tests | in progress |
+| Magento's integration tests | in progress, they run on GitHub Actions |
 
 ## How it works
 

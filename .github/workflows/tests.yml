@@ -1,0 +1,142 @@
+name: Tests on Oracle
+on:
+  push:
+    branches: ["main"]
+    paths-ignore: ["**.md"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      parts:
+        description: JSON list of the parts to run, "module" or numbers from 1 to 18; empty for all
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  tests:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(inputs.parts || '["module", 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]') }}
+    env:
+      PART: ${{ matrix.part }}
+      MODULE: app/code/Genaker/OracleCompat
+    steps:
+      - name: Magento
+        uses: actions/checkout@v4
+        with:
+          repository: Genaker/postgento
+          ref: main
+          persist-credentials: false
+
+      - name: This module
+        uses: actions/checkout@v4
+        with:
+          path: app/code/Genaker/OracleCompat
+          persist-credentials: false
+
+      - name: Start Oracle, OpenSearch and RabbitMQ
+        run: |
+          docker run -d --name oracle -p 1521:1521 -e ORACLE_PASSWORD=magento gvenzl/oracle-free:slim-faststart
+          docker run -d --name opensearch -p 9200:9200 -e discovery.type=single-node \
+            -e DISABLE_SECURITY_PLUGIN=true -e DISABLE_INSTALL_DEMO_CONFIG=true \
+            -e "OPENSEARCH_JAVA_OPTS=-Xms1g -Xmx1g" opensearchproject/opensearch:2.19.1
+          docker run -d --name rabbitmq -p 5672:5672 -p 15672:15672 rabbitmq:4.2-management
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.4"
+          extensions: pdo_oci, pdo_mysql, intl, gd, soap, xsl, zip, bcmath, sockets, sodium, ftp
+          ini-values: memory_limit=-1, sendmail_path=${{ github.workspace }}/.github/postgres/sendmail.sh -t
+          tools: composer:v2
+          coverage: none
+
+      - name: Check the driver
+        run: php -r 'exit(in_array("oci", PDO::getAvailableDrivers(), true) ? 0 : 1);'
+
+      - name: Install what some tests need
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq tzdata-legacy
+
+      - name: Install dependencies
+        env:
+          COMPOSER_AUTH: '{"github-oauth": {"github.com": "${{ github.token }}"}}'
+        run: |
+          # The adapter of Postgres cannot be in the same shop yet
+          jq 'del(.require["genaker/postgento-compatibility"], .require["genaker/postgento-search"])' composer.json > composer.new
+          jq '.packages |= map(select(.name | startswith("genaker/") | not))' composer.lock > lock.new
+          mv composer.new composer.json && mv lock.new composer.lock
+          rm -r app/etc/postgento
+          composer install --no-interaction --no-progress --prefer-dist
+          git apply "$MODULE/.github/oracle/test-framework.patch"
+
+      - name: Prepare the database
+        run: |
+          for i in $(seq 90); do docker logs oracle 2>&1 | grep -q "DATABASE IS READY TO USE" && break; sleep 2; done
+          docker exec -i oracle sqlplus -s "/ as sysdba" < "$MODULE/.github/oracle/database.sql" | tail -20
+          php -r '$p = new PDO("oci:dbname=//127.0.0.1:1521/FREEPDB1", "magento", "magento", [PDO::ATTR_ERRMODE => 2]);
+            echo $p->query("select banner_full from v\$version")->fetchColumn(), "\n";' || \
+          php -r 'new PDO("oci:dbname=//127.0.0.1:1521/FREEPDB1", "magento", "magento");'
+          for i in $(seq 60); do curl -fs http://127.0.0.1:9200/_cluster/health && break; sleep 2; done
+          for i in $(seq 60); do curl -fs -o /dev/null -u guest:guest http://127.0.0.1:15672/api/overview && break; sleep 2; done
+
+      - name: Run the tests of this module
+        if: matrix.part == 'module'
+        env:
+          MAGENTO_ROOT: ${{ github.workspace }}
+          ORACLE_HOST: 127.0.0.1:1521
+          ORACLE_USER: magento
+        run: |
+          cd "$MODULE"
+          "$MAGENTO_ROOT/vendor/bin/phpunit" -c phpunit.xml.dist --log-junit "$RUNNER_TEMP/junit-module.xml"
+
+      - name: Run the tests of Magento
+        if: matrix.part != 'module'
+        run: |
+          php .github/postgres/prepare-integration.php . "$PART" 18
+          php "$MODULE/.github/oracle/install-config.php" "$PWD/dev/tests/integration/etc/install-config-mysql.php"
+          cd dev/tests/integration
+          # The summary decides whether the run passed: it knows the tests that fail for a known reason
+          report="$RUNNER_TEMP/junit-$PART"
+          ../../../vendor/bin/phpunit -c phpunit-postgres.xml --log-junit="$report.xml" \
+            --log-events-text="$RUNNER_TEMP/events-$PART.txt" || true
+          test -s "$report.xml"
+          # Some tests of Magento fail only because of what the tests before them left
+          if php ../../../.github/postgres/prepare-integration.php "$GITHUB_WORKSPACE" failed "$report.xml"; then
+            ../../../vendor/bin/phpunit -c phpunit-postgres.xml --log-junit="$report-again.xml" || true
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: junit-${{ matrix.part }}
+          path: |
+            ${{ runner.temp }}/junit-${{ matrix.part }}*.xml
+            ${{ runner.temp }}/events-${{ matrix.part }}.txt
+          if-no-files-found: ignore
+
+  summary:
+    name: Summary
+    needs: tests
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Genaker/postgento
+          ref: main
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: junit-*
+          path: reports
+      - name: Report
+        run: |
+          set -o pipefail
+          php .github/postgres/summary.php reports ${{ inputs.parts && '1' || '19' }} | tee -a "$GITHUB_STEP_SUMMARY"

@@ -1,5 +1,5 @@
 {
-    "name": "genaker/oracle-compatibility",
+    "name": "genaker/postgento-oracle",
     "description": "Oracle Database adapter for Magento",
     "type": "magento2-module",
     "license": "Apache-2.0",

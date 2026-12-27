@@ -1,0 +1,26 @@
+--- a/dev/tests/integration/etc/di/preferences/ce.php
++++ b/dev/tests/integration/etc/di/preferences/ce.php
+@@ -27,6 +27,8 @@
+     MF\Lock\Backend\Database::class => TF\Lock\Backend\DummyLocker::class,
+     MF\Session\SessionStartChecker::class => TF\Session\SessionStartChecker::class,
+     MF\HTTP\AsyncClientInterface::class => TF\HTTP\AsyncClientInterfaceMock::class,
++    \Genaker\OracleCompat\DB\Adapter\Pdo\Oracle::class =>
++        \Genaker\OracleCompat\Test\Integration\Framework\TransactionalAdapter::class,
+     \Morozov\PgCompat\DB\Adapter\Pdo\Postgres::class =>
+         \Morozov\PgCompat\Test\Integration\Framework\TransactionalAdapter::class,
+ ];
+--- a/dev/tests/integration/framework/Magento/TestFramework/Application.php
++++ b/dev/tests/integration/framework/Magento/TestFramework/Application.php
+@@ -260,9 +260,10 @@
+             }
+             // TODO: let modules register their own class here, as ConnectionAdapterRegistrar does for setup:install.
+             $isPostgres = str_starts_with($this->getInstallConfig()['db-engine'] ?? '', 'postgres');
+-            $databaseClass = $isPostgres
++            $isOracle = ($this->getInstallConfig()['db-engine'] ?? '') === 'oracle';
++            $databaseClass = $isOracle ? \Genaker\OracleCompat\Test\Integration\Framework\Database::class : ($isPostgres
+                 ? \Morozov\PgCompat\Test\Integration\Framework\Database::class
+-                : Db\Mysql::class;
++                : Db\Mysql::class);
+             $this->_db = new $databaseClass(
+                 $host,
+                 $user,
