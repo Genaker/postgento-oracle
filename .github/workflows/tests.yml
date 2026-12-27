@@ -57,7 +57,8 @@ jobs:
           coverage: none
 
       - name: Check the driver
-        run: php -r 'exit(in_array("oci", PDO::getAvailableDrivers(), true) ? 0 : 1);'
+        run: |
+          php -r 'exit(in_array("oci", PDO::getAvailableDrivers(), true) ? 0 : 1);'
 
       - name: Install what some tests need
         run: |
@@ -81,8 +82,7 @@ jobs:
           for i in $(seq 90); do docker logs oracle 2>&1 | grep -q "DATABASE IS READY TO USE" && break; sleep 2; done
           docker exec -i oracle sqlplus -s "/ as sysdba" < "$MODULE/.github/oracle/database.sql" | tail -20
           php -r '$p = new PDO("oci:dbname=//127.0.0.1:1521/FREEPDB1", "magento", "magento", [PDO::ATTR_ERRMODE => 2]);
-            echo $p->query("select banner_full from v\$version")->fetchColumn(), "\n";' || \
-          php -r 'new PDO("oci:dbname=//127.0.0.1:1521/FREEPDB1", "magento", "magento");'
+            echo $p->query("select version_full from product_component_version")->fetchColumn(), "\n";'
           for i in $(seq 60); do curl -fs http://127.0.0.1:9200/_cluster/health && break; sleep 2; done
           for i in $(seq 60); do curl -fs -o /dev/null -u guest:guest http://127.0.0.1:15672/api/overview && break; sleep 2; done
 
