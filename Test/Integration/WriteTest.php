@@ -471,4 +471,22 @@ class WriteTest extends OracleTestCase
 
         $this->assertSame($files, $this->db->fetchPairs($this->from(self::TABLE, ['id', 'file'])->order('id')));
     }
+
+    /**
+     * Without the hint Oracle plans the selects of the indexers for half a second each time
+     */
+    public function testASelectToWriteIsPlannedWithoutExpandingOr(): void
+    {
+        $this->addProducts();
+        $this->db->createTemporaryTableLike('oc_copy', self::TABLE);
+        $select = $this->from(self::TABLE)->where('id = 1 OR sku IN (?)', ['none']);
+
+        $sql = $this->db->insertFromSelect($select, 'oc_copy');
+        $this->assertStringContainsStringIgnoringCase('select /*+ no_expand */', $sql);
+        $this->db->query($sql);
+        $this->assertEquals($this->db->fetchAll($select), $this->db->fetchAll($this->from('oc_copy')));
+
+        $rows = new \Genaker\OracleCompat\DB\Dialect\RowsSql();
+        $this->assertSame('select /*+ full(t) */ 1 from t', $rows->selectToWrite('select /*+ full(t) */ 1 from t'));
+    }
 }

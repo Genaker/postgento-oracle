@@ -227,6 +227,17 @@ class RowsSql
     }
 
     /**
+     * Prepare a select whose rows are written to a table
+     *
+     * Oracle tries to divide OR and IN into several queries. For the selects of the indexers with 15 tables and more that
+     * takes most of the time, 0.4 s of 0.5 s, each time: their temporary tables have a new name every time.
+     */
+    public function selectToWrite(string $select): string
+    {
+        return (string) preg_replace('/^\s*\(?\s*select\b(?!\s*\/\*\+)/i', '$0 /*+ no_expand */', $select, 1);
+    }
+
+    /**
      * Translate "col = expression" of ON DUPLICATE KEY UPDATE: VALUES(col) is the new value, col the stored one
      */
     public function updateExpression(string $expression, array $columns): string

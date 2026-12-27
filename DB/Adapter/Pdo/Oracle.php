@@ -2209,7 +2209,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         );
         $isPlain = $mode === false || $mode === 0;
         $keys = $isPlain ? [] : $this->keys($table, $fields, []);
-        $source = $this->withNames($select, $fields);
+        $source = $this->rowsSql->selectToWrite($this->withNames($select, $fields));
         $build = fn (string $source) => $keys
             ? $this->mergeFromSelect($table, $source, $fields, $keys, $mode === self::INSERT_IGNORE, $describe)
             : sprintf('INSERT INTO %s (%s) %s', Name::quote($table), $this->tableSql->names($fields), $source);
