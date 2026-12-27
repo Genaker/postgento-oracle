@@ -51,6 +51,19 @@ class WriteTest extends OracleTestCase
         $this->assertSame('zero', $this->db->fetchOne($this->from(self::TABLE, 'sku')->where('id = 0')));
     }
 
+    public function testAnIdWrittenByHandIsNotGivenAgain(): void
+    {
+        $this->db->insert(self::TABLE, ['id' => 153, 'sku' => 'first']);
+        $this->db->insert(self::TABLE, ['sku' => 'second']);
+        $this->db->insert(self::TABLE, ['id' => 156, 'sku' => 'third']);
+        foreach (['a', 'b', 'c', 'd'] as $sku) {
+            $this->db->insert(self::TABLE, ['sku' => $sku]);
+        }
+
+        $this->assertSame('7', $this->db->fetchOne($this->from(self::TABLE, 'COUNT(*)')));
+        $this->assertGreaterThan(156, (int) $this->db->fetchOne($this->from(self::TABLE, 'id')->where('sku = ?', 'a')));
+    }
+
     public function testAnIdWrittenByHandDoesNotCloseTheTransaction(): void
     {
         $this->db->beginTransaction();

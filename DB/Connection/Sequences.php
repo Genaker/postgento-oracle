@@ -48,11 +48,15 @@ class Sequences
             return;
         }
         $connection->exec(sprintf(
-            'declare pragma autonomous_transaction; n number; begin'
-            . " select last_number into n from user_sequences where sequence_name = '%s';"
-            . " if n <= %d then execute immediate 'alter sequence %s restart start with %d'; end if; end;",
+            'declare pragma autonomous_transaction; n number; c number; begin'
+            . " select last_number, cache_size into n, c from user_sequences where sequence_name = '%1\$s';"
+            // Oracle keeps some numbers in memory, and last_number is the one after them: only the sequence itself knows
+            // whether it has passed an id among them.
+            . ' if n > %2$d and n - c <= %2$d then n := %3$s.nextval; end if;'
+            . " if n <= %2\$d then execute immediate 'alter sequence %4\$s restart start with %5\$d'; end if; end;",
             str_replace("'", "''", strtoupper($sequence)),
             $id,
+            Name::quote($sequence),
             str_replace("'", "''", Name::quote($sequence)),
             $id + 1
         ));
