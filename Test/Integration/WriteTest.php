@@ -64,6 +64,21 @@ class WriteTest extends OracleTestCase
         $this->assertGreaterThan(156, (int) $this->db->fetchOne($this->from(self::TABLE, 'id')->where('sku = ?', 'a')));
     }
 
+    public function testAPartIsTakenOutOfALongText(): void
+    {
+        $this->db->insertMultiple(self::TABLE, [
+            ['sku' => 'a', 'body' => '11,12,13'], ['sku' => 'b', 'body' => '12'], ['sku' => 'c', 'body' => ''], ['sku' => 'd', 'body' => '7'],
+        ]);
+        // As the core removes a deleted option from the values of a multiselect attribute
+        $list = $this->db->getConcatSql(["','", 'body', "','"]);
+        $this->db->update(
+            self::TABLE,
+            ['body' => new \Zend_Db_Expr("TRIM(BOTH ',' FROM REPLACE($list,',12,',','))")],
+            'sku != \'c\''
+        );
+        $this->assertSame(['11,13', '', '', '7'], $this->db->fetchCol($this->from(self::TABLE, 'body')));
+    }
+
     public function testRowsOfAUnionAreCopied(): void
     {
         $this->db->insertMultiple(self::TABLE, [['sku' => 'a', 'price' => 1], ['sku' => 'b', 'price' => 2], ['sku' => 'c', 'price' => 3]]);

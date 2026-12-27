@@ -132,7 +132,8 @@ class SqlExpressions
      */
     private function withoutEmptyMarks(string $sql): string
     {
-        return sprintf('COALESCE(REPLACE(%s, %s), %2$s)', $sql, EmptyText::SQL);
+        // NVL turns the empty text into a long one if the other is long, COALESCE does not
+        return sprintf('NVL(REPLACE(%s, %s), %2$s)', $sql, EmptyText::SQL);
     }
 
     /**
