@@ -147,6 +147,10 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
             $value = $value->format('Y-m-d H:i:s');
         }
         $text = (string) $text;
+        if (is_int($value) && !str_contains((string) preg_replace("/'(?:[^']|'')*'/", '', $text), '?')) {
+            // REPLACE(value, ',?,', ','): the number is a part of a text that has its quotes already
+            return str_replace('?', (string) $value, $text);
+        }
         if (is_string($value) || $value instanceof \Zend_Db_Expr) {
             $escaped = $this->expressions->withEscape($text, (string) $value);
             if ($escaped !== $text) {

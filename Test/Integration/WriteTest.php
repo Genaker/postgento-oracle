@@ -73,7 +73,7 @@ class WriteTest extends OracleTestCase
         $list = $this->db->getConcatSql(["','", 'body', "','"]);
         $this->db->update(
             self::TABLE,
-            ['body' => new \Zend_Db_Expr("TRIM(BOTH ',' FROM REPLACE($list,',12,',','))")],
+            ['body' => new \Zend_Db_Expr($this->db->quoteInto("TRIM(BOTH ',' FROM REPLACE($list,',?,',','))", 12))],
             'sku != \'c\''
         );
         $this->assertSame(['11,13', '', '', '7'], $this->db->fetchCol($this->from(self::TABLE, 'body')));
