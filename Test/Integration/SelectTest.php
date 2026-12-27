@@ -599,4 +599,26 @@ class SelectTest extends OracleTestCase
         $this->db->update('oc_binary', ['uuid' => 'new'], ['uuid = ?' => 'b8, e2']);
         $this->assertSame(1, $this->db->delete('oc_binary', ['uuid = ?' => 'new']));
     }
+
+    public function testRowsComeByTheKeyUnlessTheSelectSortsThem(): void
+    {
+        $this->db->createTable(
+            $this->db->newTable('oc_order')
+                ->addColumn('id', 'integer', null, ['nullable' => false, 'primary' => true])
+                ->addColumn('kind', 'integer', null, ['nullable' => false])
+        );
+        foreach ([[5, 1], [2, 3], [9, 1], [1, 3], [4, 2]] as [$id, $kind]) {
+            $this->db->insert('oc_order', ['id' => $id, 'kind' => $kind]);
+        }
+        $this->assertSame(['1', '2', '4', '5', '9'], $this->db->fetchCol($this->from('oc_order', 'id')));
+        $this->assertSame(['1', '2'], $this->db->fetchCol($this->from('oc_order', 'id')->limit(2)));
+        $this->assertSame(['1', '2', '4', '5', '9'], $this->db->fetchCol($this->from('oc_order', 'id')->order('p.kind DESC')));
+        $this->assertSame(['1', '2', '3'], $this->db->fetchCol($this->from('oc_order', 'kind')->group('kind')));
+        $this->assertSame('5', $this->db->fetchOne($this->from('oc_order', 'COUNT(*)')));
+        $this->assertSame(['1', '2', '4', '5', '9'], $this->db->fetchCol($this->from('oc_order', 'id')->forUpdate(true)));
+
+        $inner = $this->from('oc_order', 'id')->where('kind = 3');
+        $this->assertStringNotContainsStringIgnoringCase('order by', (string) $inner);
+        $this->assertSame(['1', '2'], $this->db->fetchCol($this->from('oc_order', 'id')->where('id IN (?)', $inner)));
+    }
 }

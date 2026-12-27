@@ -26,6 +26,7 @@ use Genaker\OracleCompat\DB\Dialect\SqlExpressions;
 use Genaker\OracleCompat\DB\Dialect\SqlText;
 use Genaker\OracleCompat\DB\Dialect\TableSql;
 use Genaker\OracleCompat\DB\Introspection\SchemaIntrospector;
+use Genaker\OracleCompat\DB\OracleSelect;
 use Genaker\OracleCompat\DB\SelectFactory;
 use Magento\Framework\App\ObjectManager;
 use Magento\Framework\Cache\FrontendInterface;
@@ -185,7 +186,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
             $bind = $sql->getBind();
         }
         $bind = is_array($bind) ? $bind : [$bind];
-        $sql = (string) $sql;
+        $sql = $sql instanceof OracleSelect ? $sql->assembleForResult() : (string) $sql;
         $others = $this->otherSql[$sql] ?? [];
         if (preg_match('/^\s*(?:create|drop)\s+t/i', $sql) && $this->changedAsInMysql($sql)) {
             $sql = 'select 1 from dual';
@@ -323,7 +324,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         $this->lastId = null;
         $column = $this->identity($table);
         $list = $column && preg_match('/^[^(]*\(([^()]*)\)|insert\s*\(([^()]*)\)/i', $sql, $match) ? end($match) : '';
-        if ($column && preg_match('/(?<![\w])"?' . preg_quote($column['COLUMN_NAME'], '/') . '"?(?![\w])/', $list)) {
+        if ($column && preg_match('/(?<![\w])"?' . preg_quote($column['COLUMN_NAME'], '/') . '"?(?![\w])/i', $list)) {
             $id = $this->fetchOne(sprintf('select max(%s) from %s', Name::quote($column['COLUMN_NAME']), Name::quote($table)));
             $this->sequences->moveAfter($this->_connection, $column['SEQUENCE'], (int) $id);
             $this->lastId = (string) $id;

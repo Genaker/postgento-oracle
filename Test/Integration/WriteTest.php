@@ -64,6 +64,22 @@ class WriteTest extends OracleTestCase
         $this->assertGreaterThan(156, (int) $this->db->fetchOne($this->from(self::TABLE, 'id')->where('sku = ?', 'a')));
     }
 
+    public function testIdsCopiedIntoATableAreNotGivenAgain(): void
+    {
+        $this->db->insertMultiple(self::TABLE, [['sku' => 'a'], ['sku' => 'b'], ['sku' => 'c']]);
+        $this->db->createTable($this->db->createTableByDdl(self::TABLE, 'oc_copy'));
+        $this->db->query($this->db->insertFromSelect($this->from(self::TABLE), 'oc_copy'));
+        $this->db->renameTablesBatch([
+            ['oldName' => self::TABLE, 'newName' => 'oc_backup'],
+            ['oldName' => 'oc_copy', 'newName' => self::TABLE],
+        ]);
+        $this->db->dropTable('oc_backup');
+        $this->db->insert(self::TABLE, ['sku' => 'd']);
+
+        $this->assertGreaterThan(3, (int) $this->db->lastInsertId());
+        $this->assertSame(['a', 'b', 'c', 'd'], $this->db->fetchCol($this->from(self::TABLE, 'sku')->order('id')));
+    }
+
     public function testAnIdWrittenByHandDoesNotCloseTheTransaction(): void
     {
         $this->db->beginTransaction();

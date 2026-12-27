@@ -96,7 +96,8 @@ class TableTest extends OracleTestCase
         $this->db->dropTable('oc_product_old');
 
         $this->db->insert(self::TABLE, ['sku' => 'after the swap']);
-        $this->assertSame('4', $this->db->lastInsertId());
+        // A number can be left out, as MySQL does after INSERT ... SELECT, but none is given twice
+        $this->assertGreaterThan(3, (int) $this->db->lastInsertId());
         $this->assertCount(4, $this->db->fetchAll($this->from()));
         $this->assertCount(1, $this->db->fetchCol(
             "select sequence_name from user_sequences where sequence_name like 'SEQ_OC_PRODUCT%'"

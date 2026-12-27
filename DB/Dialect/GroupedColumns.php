@@ -44,7 +44,10 @@ class GroupedColumns
         return false;
     }
 
-    private function hasAggregate(string $sql): bool
+    /**
+     * Whether an expression counts something over many rows
+     */
+    public function hasAggregate(string $sql): bool
     {
         return preg_match(self::AGGREGATE, $sql) && preg_match(self::AGGREGATE, (string) preg_replace(self::INNER, '', $sql));
     }

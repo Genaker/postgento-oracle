@@ -6,6 +6,7 @@ namespace Genaker\OracleCompat\DB;
 use Genaker\OracleCompat\DB\Dialect\DecimalScale;
 use Genaker\OracleCompat\DB\Dialect\DistinctOrder;
 use Genaker\OracleCompat\DB\Dialect\GroupedColumns;
+use Genaker\OracleCompat\DB\Dialect\RowOrder;
 use Magento\Framework\DB\Select;
 
 /**
@@ -239,6 +240,14 @@ class OracleSelect extends Select
         }
         // With only one of them Oracle knows the column by the name in the result.
         return $found === null ? null : $own ?? $found;
+    }
+
+    /**
+     * The SQL to run on its own, not inside another query
+     */
+    public function assembleForResult(): string
+    {
+        return (new RowOrder())->sort($this)->assemble();
     }
 
     /**
