@@ -27,6 +27,12 @@ class Oracle extends \Zend_Db_Statement_Pdo
         $this->names = $names;
     }
 
+    /** Runs the query that reads the texts together with the other values, and gives its statement or null */
+    private ?\Closure $withShortTexts = null;
+
+    /** @var array<int|string, int|string> The name and the position of a text => where it is if it is really long */
+    private array $longTexts = [];
+
     /** Runs the corrected query and gives its statement, or null */
     private ?\Closure $again = null;
 
@@ -45,11 +51,20 @@ class Oracle extends \Zend_Db_Statement_Pdo
     }
 
     /**
+     * Set how to read long texts together with the other values
+     */
+    public function setWithShortTexts(\Closure $withShortTexts): void
+    {
+        $this->withShortTexts = $withShortTexts;
+    }
+
+    /**
      * Without an explicit length the driver takes only short values
      */
     public function _execute(?array $params = null)
     {
         $this->columns = null;
+        $this->longTexts = [];
         $this->ready = null;
         $this->isFinished = false;
         $values = [];
@@ -133,9 +148,41 @@ class Oracle extends \Zend_Db_Statement_Pdo
         if ($this->isFinished) {
             return false;
         }
+        if ($this->withShortTexts !== null) {
+            $this->readTextsTogether($style ?? $this->_fetchMode);
+        }
         $row = $this->read(parent::fetch($style, $cursor, $offset));
         $this->isFinished = $row === false;
         return $row;
+    }
+
+    /**
+     * Before the first row: the driver asks for each long text separately, so another query gives them as short ones
+     */
+    private function readTextsTogether(mixed $style): void
+    {
+        $run = $this->withShortTexts;
+        $this->withShortTexts = null;
+        if (!in_array($style, [\PDO::FETCH_ASSOC, \PDO::FETCH_NUM, \PDO::FETCH_BOTH], true)) {
+            return;
+        }
+        $names = $texts = [];
+        for ($i = 0, $count = $this->_stmt->columnCount(); $i < $count; $i++) {
+            $meta = $this->_stmt->getColumnMeta($i);
+            $names[] = $meta['name'];
+            if (($meta['native_type'] ?? '') === 'CLOB') {
+                $texts[] = $i;
+            }
+        }
+        $other = $texts ? $run($names, $texts) : null;
+        if ($other instanceof self) {
+            $this->_stmt = $other->_stmt;
+            $this->columns = null;
+            foreach ($texts as $i => $position) {
+                $this->longTexts[$position] = $count + $i;
+                $this->longTexts[$names[$position]] = "LONG#$position";
+            }
+        }
     }
 
     /**
@@ -151,6 +198,8 @@ class Oracle extends \Zend_Db_Statement_Pdo
         }
         $this->_stmt = $other->_stmt;
         $this->names = $other->names;
+        $this->withShortTexts = $other->withShortTexts;
+        $this->longTexts = $other->longTexts;
         $this->columns = null;
         $this->isFinished = false;
         return true;
@@ -185,6 +234,12 @@ class Oracle extends \Zend_Db_Statement_Pdo
             return $row;
         }
         $columns = $this->columns ??= $this->findColumns();
+        foreach ($this->longTexts as $name => $long) {
+            if (array_key_exists($long, $row)) {
+                $row[$name] ??= $row[$long];
+                unset($row[$long]);
+            }
+        }
         $result = [];
         foreach ($row as $name => $value) {
             if (is_resource($value)) {

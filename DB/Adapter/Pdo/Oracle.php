@@ -25,12 +25,14 @@ use Genaker\OracleCompat\DB\Dialect\MysqlStatements;
 use Genaker\OracleCompat\DB\Dialect\Name;
 use Genaker\OracleCompat\DB\Dialect\RowsSql;
 use Genaker\OracleCompat\DB\Dialect\SelectWriteSql;
+use Genaker\OracleCompat\DB\Dialect\ShortTexts;
 use Genaker\OracleCompat\DB\Dialect\SqlExpressions;
 use Genaker\OracleCompat\DB\Dialect\SqlText;
 use Genaker\OracleCompat\DB\Dialect\TableSql;
 use Genaker\OracleCompat\DB\Introspection\SchemaIntrospector;
 use Genaker\OracleCompat\DB\OracleSelect;
 use Genaker\OracleCompat\DB\SelectFactory;
+use Genaker\OracleCompat\DB\Statement\Oracle as StatementOracle;
 use Magento\Framework\App\ObjectManager;
 use Magento\Framework\Cache\FrontendInterface;
 use Magento\Framework\DB\Adapter\AdapterInterface;
@@ -58,7 +60,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
 
     private const REMEMBERED = 50;
 
-    protected $_defaultStmtClass = \Genaker\OracleCompat\DB\Statement\Oracle::class;
+    protected $_defaultStmtClass = StatementOracle::class;
 
     private int $transactionLevel = 0;
     private bool $isRolledBack = false;
@@ -120,6 +122,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         private readonly LongLists $longLists,
         private readonly OrderSearch $orderSearch,
         private readonly TemporaryTables $temporaryTables,
+        private readonly ShortTexts $shortTexts,
         array $config = []
     ) {
         parent::__construct($config);
@@ -241,8 +244,11 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         $this->logger->startTimer();
         try {
             $result = parent::query($statement, $values);
-            if ($result instanceof \Genaker\OracleCompat\DB\Statement\Oracle) {
+            if ($result instanceof StatementOracle) {
                 $result->setNames($names);
+                $result->setWithShortTexts(
+                    fn (array $columns, array $texts) => $this->readShortTexts((string) $statement, $values, $columns, $texts)
+                );
                 if (stripos($sql, 'to_char(') !== false) {
                     $result->setAgain(fn (\Exception $e) => $this->readLongTexts($e, $sql, $bind));
                 }
@@ -2351,6 +2357,24 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         $this->rememberOther($sql, ExceptionMapper::DUPLICATE, $other);
         $this->rememberOther($sql, ExceptionMapper::ROWS_NOT_STABLE, $other);
         return $sql;
+    }
+
+    /**
+     * Run a query again so that its texts come together with the other values, null if that is not possible
+     */
+    private function readShortTexts(string $sql, array $values, array $names, array $texts): ?StatementOracle
+    {
+        $together = $this->shortTexts->together($sql, $names, $texts);
+        if ($together === null) {
+            return null;
+        }
+        try {
+            $statement = new StatementOracle($this, $together);
+            $statement->_execute($values);
+            return $statement;
+        } catch (\Zend_Db_Statement_Exception | \PDOException) {
+            return null;
+        }
     }
 
     /**

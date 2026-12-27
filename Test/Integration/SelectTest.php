@@ -752,4 +752,41 @@ class SelectTest extends OracleTestCase
             $this->assertSame(['part' => 'SKU-', $mark => (string) $id], $this->db->fetchRow($select));
         }
     }
+
+    /**
+     * Texts up to 8,000 letters come together with the other values, longer ones as CLOB. The result is the same.
+     */
+    public function testTextsOfAnyLengthAreReadWhole(): void
+    {
+        $texts = [
+            'short', '', null, str_repeat('ї', 8000), str_repeat('ї', 8001), str_repeat('😀', 8000), str_repeat("a'b\n", 30000), '0',
+        ];
+        $this->db->delete(self::TABLE);
+        foreach ($texts as $i => $text) {
+            $this->db->insert(self::TABLE, ['id' => $i + 1, 'sku' => "t$i", 'body' => $text]);
+        }
+        $select = $this->from(self::TABLE, ['id', 'Body' => 'body', 'sku'])->order('p.id DESC');
+        $expected = [];
+        foreach (array_reverse($texts, true) as $i => $text) {
+            $expected[] = ['id' => (string) ($i + 1), 'Body' => $text, 'sku' => "t$i"];
+        }
+        $this->assertSame($expected, $this->db->fetchAll($select));
+        $this->assertSame(array_map('array_values', $expected), $this->db->fetchAll($select, [], \PDO::FETCH_NUM));
+        $this->assertSame($expected, iterator_to_array($this->db->query($select), false));
+        $this->assertSame(array_reverse($texts), $this->db->fetchCol($this->from(self::TABLE, 'body')->order('p.id DESC')));
+        $this->assertSame($texts[6], $this->db->fetchOne($this->from(self::TABLE, 'body')->where('p.id = ?', 7)));
+        $this->assertSame(
+            ['id' => '4', 'body' => $texts[3]],
+            $this->db->fetchRow('SELECT id, body FROM oc_product WHERE id = :id', ['id' => 4])
+        );
+        $this->db->beginTransaction();
+        $this->assertSame(
+            ['id' => '5', 'body' => $texts[4]],
+            $this->db->fetchRow($this->from(self::TABLE, ['id', 'body'])->where('p.id = 5')->forUpdate(true))
+        );
+        $this->db->rollBack();
+        // Two columns with one name cannot be read from a subquery
+        $two = 'SELECT a.body, b.body, a.id FROM oc_product a JOIN oc_product b ON b.id = a.id WHERE a.id = 1';
+        $this->assertSame(['body' => 'short', 'id' => '1'], $this->db->fetchRow($two));
+    }
 }

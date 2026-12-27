@@ -106,6 +106,7 @@ abstract class OracleTestCase extends TestCase
             new \Genaker\OracleCompat\DB\Dialect\LongLists(),
             new \Genaker\OracleCompat\DB\Dialect\OrderSearch(),
             new \Genaker\OracleCompat\DB\Connection\TemporaryTables(new Functions()),
+            new \Genaker\OracleCompat\DB\Dialect\ShortTexts(),
             [
                 'host' => getenv('ORACLE_HOST'),
                 'dbname' => getenv('ORACLE_SERVICE'),
