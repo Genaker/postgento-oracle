@@ -3,6 +3,8 @@
 An adapter that lets Magento keep its data in Oracle Database 23ai or newer. It is a separate module: if Oracle is chosen
 in `env.php`, this module works; other databases are not touched.
 
+<p align="center"><img src="https://raw.githubusercontent.com/Genaker/postgento-oracle/main/docs/images/logo.png" alt="Magento for Oracle" width="280"></p>
+
 It is part of [PostGento](https://github.com/Genaker/postgento), Magento on PostgreSQL. The adapter for PostgreSQL, which is ready
 for use, is [postgento-compatibility](https://github.com/Genaker/postgento-compatibility).
 
