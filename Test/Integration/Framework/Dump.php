@@ -44,13 +44,16 @@ class Dump
             $this->connection->exec("drop table \"$table\" cascade constraints purge");
         }
         $this->foreignKeys('disable');
-        foreach (array_intersect($this->tables(), array_keys($data['tables'])) as $table) {
-            if ($this->column("select 1 from \"$table\" fetch first 1 row only")) {
-                $this->connection->exec("truncate table \"$table\"");
+        try {
+            foreach (array_intersect($this->tables(), array_keys($data['tables'])) as $table) {
+                if ($this->column("select 1 from \"$table\" fetch first 1 row only")) {
+                    $this->connection->exec("truncate table \"$table\"");
+                }
+                $this->insert($table, $data['tables'][$table]);
             }
-            $this->insert($table, $data['tables'][$table]);
+        } finally {
+            $this->foreignKeys('enable');
         }
-        $this->foreignKeys('enable');
         foreach (array_intersect_key($data['sequences'], $this->sequences()) as $sequence => $next) {
             $this->connection->exec("alter sequence \"$sequence\" restart start with $next");
         }
@@ -61,20 +64,23 @@ class Dump
         if (!$rows) {
             return;
         }
-        $columns = array_keys($rows[0]);
-        $statement = $this->connection->prepare(sprintf(
-            'insert into "%s" ("%s") values (%s)',
-            $table,
-            implode('", "', $columns),
-            implode(', ', array_map(static fn (int $number) => ':v' . $number, array_keys($columns)))
-        ));
+        $names = '"' . implode('", "', array_keys($rows[0])) . '"';
+        $statements = [];
         $this->connection->beginTransaction();
         foreach ($rows as $row) {
-            $values = array_values($row);
-            $statement->execute(array_combine(
-                array_map(static fn (int $number) => ':v' . $number, array_keys($values)),
-                $values
-            ));
+            $values = $places = [];
+            foreach ($row as $value) {
+                // One parameter takes at most 32,767 bytes
+                $parts = strlen((string) $value) > 32000 ? mb_str_split($value, 8000) : [$value];
+                $places[] = implode(' || ', array_fill(0, count($parts), count($parts) > 1 ? 'to_clob(?)' : '?'));
+                array_push($values, ...$parts);
+            }
+            $sql = "insert into \"$table\" ($names) values (" . implode(', ', $places) . ')';
+            $statements[$sql] ??= $this->connection->prepare($sql);
+            foreach ($values as $key => $value) {
+                $statements[$sql]->bindParam($key + 1, $values[$key], \PDO::PARAM_STR, strlen((string) $value) + 1);
+            }
+            $statements[$sql]->execute();
         }
         $this->connection->commit();
     }

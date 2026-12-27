@@ -14,7 +14,7 @@ class DumpTest extends OracleTestCase
     {
         $this->createProducts();
         $this->addProducts();
-        $this->db->insert(self::TABLE, ['sku' => 'empty', 'name' => '']);
+        $this->db->insert(self::TABLE, ['sku' => 'empty', 'name' => '', 'body' => str_repeat('довгий ', 9000)]);
         $rows = $this->all();
         $file = tempnam(sys_get_temp_dir(), 'dump');
 

@@ -127,7 +127,10 @@ class MysqlFunctions
      */
     private function seconds(string $time): string
     {
-        $time = $time === '' ? 'sys_extract_utc(systimestamp)' : "to_timestamp($time)";
+        // A started second does not count, but a timestamp plus 0 rounds it up
+        $time = $time === ''
+            ? "to_timestamp(to_char(sys_extract_utc(systimestamp), 'YYYY-MM-DD HH24:MI:SS'), 'YYYY-MM-DD HH24:MI:SS')"
+            : "to_timestamp($time)";
         return "round((($time + 0) - to_date('1970-01-01', 'YYYY-MM-DD')) * 86400)";
     }
 
