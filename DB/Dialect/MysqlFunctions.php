@@ -77,6 +77,21 @@ class MysqlFunctions
     }
 
     /**
+     * MySQL takes "product" for a text. Only the name that Oracle did not find is changed, and only in a comparison.
+     */
+    public function quotedText(string $sql, string $error): string
+    {
+        if (!preg_match('/ORA-00904: "([^"]+)": invalid identifier/', $error, $match)) {
+            return $sql;
+        }
+        return (string) preg_replace_callback(
+            '/((?:[<>=]|\bLIKE)\s*)"(' . preg_quote($match[1], '/') . ')"(?!\s*\.)/i',
+            static fn (array $found): string => $found[1] . "'" . str_replace("'", "''", $found[2]) . "'",
+            $sql
+        );
+    }
+
+    /**
      * A column can be a whole condition in MySQL: a text is the number it starts with, and 0 is false
      */
     public function textConditions(string $sql): string

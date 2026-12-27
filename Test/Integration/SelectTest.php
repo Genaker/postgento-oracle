@@ -135,6 +135,36 @@ class SelectTest extends OracleTestCase
         );
     }
 
+    public function testATextInDoubleQuotes(): void
+    {
+        $this->db->update(self::TABLE, ['name' => 'product'], ['id = ?' => 2]);
+        $this->assertSame(['2'], $this->db->fetchCol($this->from(self::TABLE, ['id'])->where('p.name = "product"')));
+        $this->expectException(\Exception::class);
+        $this->db->fetchCol('SELECT "nothing" FROM "oc_product"');
+    }
+
+    public function testATextThatLooksLikeAHugeNumber(): void
+    {
+        $this->assertCount(6, $this->db->fetchCol($this->from(self::TABLE, ['id'])->where('id NOT IN (?)', ['569e2277752'])));
+        $this->assertSame(['5'], $this->db->fetchCol($this->from(self::TABLE, ['id'])->where('id IN (?)', ['5abc', '7e999'])));
+    }
+
+    public function testALongTextBesideANumberWithTheSameName(): void
+    {
+        $this->db->delete(self::PRICE);
+        $this->db->insert(self::PRICE, ['product_id' => 1, 'value' => 3]);
+        $this->db->update(self::TABLE, ['body' => '441,442'], ['id = ?' => 1]);
+        $this->db->update(self::TABLE, ['body' => str_repeat('слово ', 9000)], ['id = ?' => 2]);
+        $texts = $this->db->select()->from(self::TABLE, ['id', 'value' => 'body']);
+        $this->db->query('create table oc_text as ' . $texts);
+        foreach (["t.value IN ('441,442')", "FIND_IN_SET('442', t.value) > 0", "t.value IN ('1') OR FIND_IN_SET('441', t.value) > 0"] as $where) {
+            $select = $this->db->select()->distinct()->from(['n' => self::PRICE], ['product_id'])
+                ->joinRight(['t' => 'oc_text'], 't.id = n.product_id', [])
+                ->where($where);
+            $this->assertSame(['1'], $this->db->fetchCol($select), $where);
+        }
+    }
+
     public function testNamesOfTablesAreInSmallLetters(): void
     {
         $this->assertContains(self::TABLE, $this->db->listTables());

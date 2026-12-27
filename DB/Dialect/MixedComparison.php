@@ -111,7 +111,15 @@ class MixedComparison
      */
     private function number(string $text): string
     {
-        return preg_match('/^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)/i', $text, $match) ? $match[1] : '0';
+        if (!preg_match('/^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)/i', $text, $match)) {
+            return '0';
+        }
+        // A key like 569e2277752 is a number too large for Oracle
+        return match (true) {
+            (float) $match[1] >= 1e125 => '1e125',
+            (float) $match[1] <= -1e125 => '-1e125',
+            default => $match[1],
+        };
     }
 
     /**

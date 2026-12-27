@@ -231,6 +231,12 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
                     return $this->queryCorrected($corrected, $bind, $others);
                 }
             }
+            if ($code === ExceptionMapper::NO_SUCH_COLUMN) {
+                $corrected = $this->mysqlFunctions->quotedText($sql, $e->getMessage());
+                if ($corrected !== $sql) {
+                    return $this->queryCorrected($corrected, $bind, $others);
+                }
+            }
             if ($code === ExceptionMapper::NOT_A_CONDITION) {
                 $corrected = $this->mysqlFunctions->textConditions($sql);
                 if ($corrected !== $sql) {

@@ -29,6 +29,9 @@ class ExceptionMapper
     ];
 
     /** The column is used in an index with an expression, so its type cannot be changed */
+    /** Also a text in double quotes */
+    public const NO_SUCH_COLUMN = 904;
+
     /** A text that is a whole condition */
     public const NOT_A_CONDITION = 61800;
     public const COLUMN_IN_EXPRESSION = 30556;
@@ -45,7 +48,7 @@ class ExceptionMapper
     public const ROWS_NOT_STABLE = 30926;
 
     /** A number is compared with a text that is not a number */
-    public const NOT_A_NUMBER = [932, 1722];
+    public const NOT_A_NUMBER = [932, 1722, 1426];
 
     /** An unknown function, or a query that cannot be read: it may have functions of MySQL */
     public const NOT_UNDERSTOOD = [904, 907, 909, 920, 923, 933, 936, 939, 2000, 30089, 30495, 3047, 3048, 3049, 3050];
@@ -54,7 +57,7 @@ class ExceptionMapper
     public const NOT_GROUPED = 937;
 
     /** A long text (CLOB) is compared, sorted or grouped */
-    public const LONG_TEXT = [932, 22848, 22849];
+    public const LONG_TEXT = [932, 22848, 22849, 22835];
 
     /** TO_CHAR gets a text over 32,767 bytes */
     public const TEXT_TOO_LONG = [22835, 64203];

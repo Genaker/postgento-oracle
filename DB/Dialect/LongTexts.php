@@ -42,7 +42,8 @@ class LongTexts
     public function correct(string $sql, callable $describe): string
     {
         $kinds = $this->columnKinds->read($sql, $describe);
-        if (!in_array(ColumnKinds::LONG_TEXT, $kinds[''], true)) {
+        // Not only by the names without a table: a number of another table can have the same name
+        if (!in_array(ColumnKinds::LONG_TEXT, array_merge(...array_map('array_values', array_values($kinds))), true)) {
             return $sql;
         }
         $isUnique = (bool) preg_match(self::UNIQUE, $sql);
