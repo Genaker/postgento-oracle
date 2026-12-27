@@ -32,6 +32,14 @@ class MysqlStatements
         . " sys_context('USERENV', 'SESSION_USER') DEFINER from (" . self::TRIGGERS . ')';
 
     /**
+     * Get the rows that a query counts: it has to read them, though its result is one number
+     */
+    private function countedRows(string $select): string
+    {
+        return (string) preg_replace('/^\s*SELECT\s+COUNT\s*\([^()]*\)(?:\s+AS\s+["`]?\w+["`]?)?\s+(?=FROM\b)/i', 'SELECT 1 ', $select);
+    }
+
+    /**
      * Translate a statement. Any other one is given back as it is.
      */
     public function translate(string $sql): string
@@ -52,7 +60,8 @@ class MysqlStatements
             (bool) preg_match('/^SELECT\s+VERSION\s*\(/i', $sql)
                 => "select version_full from product_component_version where rownum = 1",
             // Magento reads only how many rows a list has
-            (bool) preg_match('/^EXPLAIN\s+(SELECT\b.*)$/is', $sql, $match) => "select count(*) \"rows\" from ($match[1])",
+            (bool) preg_match('/^EXPLAIN\s+(SELECT\b.*)$/is', $sql, $match)
+                => 'select count(*) "rows" from (' . $this->countedRows($match[1]) . ')',
             (bool) preg_match('/^SHOW\s+TRIGGERS\b/i', $sql) => 'select lower(trigger_name) "Trigger", table_name "Table"'
                 . ' from (' . self::TRIGGERS . ") where table_name like $like escape '\\'",
             (bool) preg_match('/^SHOW\s+CREATE\s+TRIGGER\s+[`"]?(\w+)/i', $sql, $match)

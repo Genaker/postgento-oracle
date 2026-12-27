@@ -26,8 +26,12 @@ class MysqlFunctions
         . '|(?<![\w."`])(?<binary>BINARY\s+)?(?<value>[\w."`]+)\s+(?<not>NOT\s+)?(?:REGEXP|RLIKE)\s+(?<pattern>\?|:\w+|(?1))/i';
     private const INDEX_HINT = '/\'(?:[^\']|\'\')*\'(*SKIP)(*FAIL)|\b(?:FORCE|USE|IGNORE)\s+INDEX\s*\([^()]*\)/i';
     /** Oracle has no AS between a table and its short name */
-    private const TABLE_AS = '/\'(?:[^\']|\'\')*\'(*SKIP)(*FAIL)|\b((?:FROM|JOIN)\s+[\w."`]+)\s+AS\s+(?=[\w"`])/i';
+    private const TABLE_AS = '/\'(?:[^\']|\'\')*\'(*SKIP)(*FAIL)|\b((?:FROM|JOIN)\s+[\w."`]+'
+        . '|(?:FROM|JOIN)\s*(\((?:[^()\']|\'(?:[^\']|\'\')*\'|(?2))*\)))\s+AS\s+(?=[\w"`])/i';
     /** DELETE of a part of the rows */
+    /** The limit of a select, which can stand in brackets */
+    private const LIMIT = '/\'(?:[^\']|\'\')*\'(*SKIP)(*FAIL)|"[^"]*"(*SKIP)(*FAIL)'
+        . '|\bLIMIT\s+(?<first>\d+)(?:\s*(?<sign>,|\bOFFSET\b)\s*(?<second>\d+))?(?=\s*(?:\)|;|$))/i';
     private const DELETE_LIMIT = '/^(\s*DELETE\s+FROM\s+[\w."`]+)(?:\s+WHERE\s+((?:(?!\bORDER\s+BY\b).)*?))?\s+LIMIT\s+(\d+)\s*$/is';
     /** The number of FIND_IN_SET as a whole condition */
     private const FOUND_IN_SET = '/\b(?:WHERE|AND|OR|NOT|ON|WHEN|HAVING)\b[\s(]*\bFIND_IN_SET\s*(\((?:[^()\']|\'(?:[^\']|\'\')*\'|(?1))*\))'
@@ -52,6 +56,15 @@ class MysqlFunctions
         $sql = (string) preg_replace_callback(
             self::DELETE_LIMIT,
             static fn (array $match): string => $match[1] . ' WHERE ' . ($match[2] === '' ? '' : "($match[2]) AND ") . "rownum <= $match[3]",
+            $sql
+        );
+        $sql = (string) preg_replace_callback(
+            self::LIMIT,
+            static fn (array $match): string => match ($match['sign'] ?? '') {
+                '' => "FETCH NEXT $match[first] ROWS ONLY",
+                ',' => "OFFSET $match[first] ROWS FETCH NEXT $match[second] ROWS ONLY",
+                default => "OFFSET $match[second] ROWS FETCH NEXT $match[first] ROWS ONLY",
+            },
             $sql
         );
         $sql = (string) preg_replace([self::INDEX_HINT, self::TABLE_AS, self::FOUND_IN_SET], ['', '$1 ', '$0 > 0'], $sql);

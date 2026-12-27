@@ -32,4 +32,13 @@
     <type name="Magento\Reports\Model\ResourceModel\Helper">
         <plugin name="oracle_compat_rank" type="Genaker\OracleCompat\Compat\Reports\RankWithWindowFunction"/>
     </type>
+    <!-- MySQL ignores spaces at the end of a text when it compares -->
+    <type name="Magento\Catalog\Model\ResourceModel\Product">
+        <plugin name="oracle_compat_trailing_spaces_in_sku"
+                type="Genaker\OracleCompat\Compat\Catalog\IgnoreTrailingSpacesInSku"/>
+    </type>
+    <type name="Magento\UrlRewrite\Model\Storage\DbStorage">
+        <plugin name="oracle_compat_trailing_spaces_in_address"
+                type="Genaker\OracleCompat\Compat\UrlRewrite\IgnoreTrailingSpacesInAddress"/>
+    </type>
 </config>

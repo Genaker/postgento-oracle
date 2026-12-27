@@ -148,24 +148,68 @@ class LongTexts
      */
     public function widen(string $sql, callable $describe): string
     {
+        $level = '(?:[^()\']|\'(?:[^\']|\'\')*\'|(\((?:[^()\']|\'(?:[^\']|\'\')*\'|(?1))*\)))';
+        preg_match_all("/(?:(?!\\bunion\\s+all\\b)$level)+|\\bunion\\s+all\\b/is", $sql, $parts);
+        if (implode('', $parts[0]) !== $sql) {
+            return $sql;
+        }
+        return implode(' ', array_map(
+            fn (string $part) => $this->distinct($this->widenPart($part, $describe)),
+            $parts[0]
+        ));
+    }
+
+    /**
+     * Read the values of one select as long texts
+     */
+    private function widenPart(string $sql, callable $describe): string
+    {
+        $isDistinct = (bool) preg_match('/^\s*select\s+distinct\b/i', $sql);
+        $column = '["`]?\w+["`]?\.["`]?\w+["`]?';
         return (string) preg_replace_callback(
-            '/\bTO_CHAR\((["`]?(\w+)["`]?\.["`]?\w+["`]?)(,\s*\'[^\']*\')?\)/',
-            function (array $match) use ($sql, $describe): string {
-                [$name, $offset] = $match[1];
-                // The parts of a UNION have the same alias for different tables
-                $from = '/\b(?:FROM|JOIN)\s+["`]?\w+["`]?\s+(?:AS\s+)?["`]?' . $match[2][0] . '["`]?/i';
-                if (!preg_match($from, $sql, $table, 0, $offset)) {
-                    return $match[0][0];
+            "/\\bTO_CHAR\\((?:($column)(,\\s*'[^']*')?|(CASE\\s(?:(?!\\b(?:TO_CHAR|CASE|END)\\b).)*\\sEND))\\)/s",
+            function (array $match) use ($sql, $describe, $isDistinct, $column): string {
+                $offset = $match[0][1];
+                if ($match[1][0] !== null) {
+                    $text = $this->longText($sql, $offset, $match[1][0], (string) $match[2][0], $describe);
+                } else {
+                    $text = (string) preg_replace_callback(
+                        "/(\\b(?:THEN|ELSE)\\s+)($column)(?=\\s+(?:WHEN|ELSE|END)\\b)/",
+                        fn (array $value) => $value[1]
+                            . ($this->longText($sql, $offset, $value[2], '', $describe) ?? $value[2]),
+                        $match[3][0],
+                        count: $count
+                    );
+                    // All the values have to be long texts, or none
+                    $text = $count === preg_match_all('/\b(?:THEN|ELSE)\b/', $match[3][0]) ? $text : null;
                 }
-                return match ($this->columnKinds->of($name, $this->columnKinds->read($table[0], $describe))) {
-                    ColumnKinds::LONG_TEXT => $name,
-                    ColumnKinds::TEXT => "to_clob($name collate using_nls_comp)",
-                    default => "to_clob(to_char($name" . ($match[3][0] ?? '') . "))",
+                // DISTINCT takes no long texts: distinct() knows them by this
+                return match (true) {
+                    $text === null => $match[0][0],
+                    $isDistinct => "to_char($text" . self::SHORTENED,
+                    default => $text,
                 };
             },
             $sql,
-            flags: PREG_OFFSET_CAPTURE
+            flags: PREG_OFFSET_CAPTURE | PREG_UNMATCHED_AS_NULL
         );
+    }
+
+    /**
+     * Get a column as a long text, null if its table is not known
+     */
+    private function longText(string $sql, int $offset, string $name, string $pattern, callable $describe): ?string
+    {
+        // The parts of a UNION have the same alias for different tables
+        $from = '/\b(?:FROM|JOIN)\s+["`]?\w+["`]?\s+(?:AS\s+)?["`]?' . trim(strstr($name, '.', true), '"`') . '["`]?(?!\w)/i';
+        if (!preg_match($from, $sql, $table, 0, $offset)) {
+            return null;
+        }
+        return match ($this->columnKinds->of($name, $this->columnKinds->read($table[0], $describe))) {
+            ColumnKinds::LONG_TEXT => $name,
+            ColumnKinds::TEXT => "to_clob($name collate using_nls_comp)",
+            default => "to_clob(to_char($name$pattern))",
+        };
     }
 
     /**

@@ -93,6 +93,8 @@ class MysqlQuestionsTest extends OracleTestCase
         );
         $rows = $this->db->query('EXPLAIN ' . $this->from(self::TABLE))->fetchAll();
         $this->assertSame(2, (int) max(array_column($rows, 'rows')));
+        $count = $this->from(self::TABLE, [new \Zend_Db_Expr('COUNT(DISTINCT p.id)')]);
+        $this->assertSame(2, (int) max(array_column($this->db->query('EXPLAIN ' . $count)->fetchAll(), 'rows')));
     }
 
     public function testLocks(): void

@@ -254,6 +254,10 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
                     return $this->queryCorrected($corrected, $correctedBind, $others);
                 }
             }
+            $result = $this->readLongTexts($e, $sql, $bind);
+            if ($result !== null) {
+                return $result;
+            }
             if (in_array($code, ExceptionMapper::LONG_TEXT, true)) {
                 $corrected = $this->longTexts->correct($sql, $this->describeTable(...));
                 if ($corrected !== $sql) {
@@ -265,10 +269,6 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
                 if ($corrected !== $sql) {
                     return $this->queryCorrected($corrected, $bind, $others);
                 }
-            }
-            $result = $this->readLongTexts($e, $sql, $bind);
-            if ($result !== null) {
-                return $result;
             }
             $mapped = $this->exceptionMapper->map($e, $sql);
             $second = $others[$code] ?? null;
@@ -1430,9 +1430,40 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         if ($index) {
             $this->dropRelation($tableName, $index);
         }
-        $this->createIndex($tableName, $indexName, array_values($fields), $type);
+        $this->withoutOwnRows($tableName, fn () => $this->createIndex($tableName, $indexName, array_values($fields), $type));
         $this->resetDdlCache($tableName);
         return $this;
+    }
+
+    /**
+     * Change a table. Oracle does not change a temporary one that has rows, so they wait in another table meanwhile.
+     */
+    private function withoutOwnRows(string $table, callable $change): void
+    {
+        try {
+            $change();
+            return;
+        } catch (\Exception $e) {
+            if ($this->transactionLevel > 0 || !$this->isTemporary($table)
+                || !in_array($this->exceptionMapper->code($e), ExceptionMapper::USED_BY_OTHERS, true)
+            ) {
+                throw $e;
+            }
+        }
+        [$from, $aside] = [$this->table($table), Name::quote(Name::unique('ASIDE'))];
+        $this->_connection->exec("create global temporary table $aside on commit preserve rows as select * from $from where 1 = 0");
+        try {
+            $this->_connection->exec("insert into $aside select * from $from");
+            $this->_connection->exec("truncate table $from");
+            try {
+                $change();
+            } finally {
+                $this->_connection->exec("insert into $from select * from $aside");
+            }
+        } finally {
+            $this->_connection->exec("truncate table $aside");
+            $this->_connection->exec("drop table $aside purge");
+        }
     }
 
     /**
@@ -2204,7 +2235,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         if (!in_array($this->exceptionMapper->code($e), ExceptionMapper::TEXT_TOO_LONG, true)) {
             return null;
         }
-        $corrected = $this->longTexts->distinct($this->longTexts->widen($sql, $this->describeTable(...)));
+        $corrected = $this->longTexts->widen($sql, $this->describeTable(...));
         return $corrected === $sql ? null : $this->query($corrected, $bind);
     }
 

@@ -24,7 +24,7 @@ class SelectWriteSql
         foreach ($select->getPart(Select::COLUMNS) as [$from, $column, $name]) {
             $sql = $column instanceof \Zend_Db_Expr || !$from ? (string) $column : $adapter->quoteIdentifier([$from, $column]);
             $value = 'c' . count($values);
-            $values[] = "any_value($sql) $value";
+            $values[] = "$sql $value";
             $set[] = 't.' . $adapter->quoteIdentifier([$name ?: $column]) . " = s.$value";
         }
         if (!$values) {
@@ -38,10 +38,10 @@ class SelectWriteSql
             $from .= sprintf(' %s %s ON %s', strtoupper($type), $adapter->quoteTableAs($part['tableName'], $joined), $condition);
         }
         $where = $select->getPart(Select::WHERE);
-        // A row of the target that has several joined rows takes the values of any of them, as in MySQL.
+        // A row of the target that has several joined rows takes the values of one of them, as in MySQL.
         return sprintf(
-            'merge into %s t using (select %s.rowid rid, %s from %s%s group by %2$s.rowid) s on (t.rowid = s.rid)'
-            . ' when matched then update set %s',
+            'merge into %s t using (select * from (select %s.rowid rid, %s, row_number() over (partition by %2$s.rowid'
+            . ' order by null) nr from %s%s) where nr = 1) s on (t.rowid = s.rid) when matched then update set %s',
             $adapter->quoteIdentifier($name),
             $target,
             implode(', ', $values),

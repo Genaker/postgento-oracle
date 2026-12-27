@@ -498,6 +498,25 @@ class SelectTest extends OracleTestCase
         $this->assertSame([], $names('p.sku = p.store_id'));
     }
 
+    public function testVeryLongValuesOfTheSearchIndex(): void
+    {
+        $long = str_repeat('Довгий ', 6000);
+        $this->db->update(self::TABLE, ['body' => $long], ['id = ?' => 1]);
+        $parts = [];
+        foreach (['name', 'body', 'store_id'] as $column) {
+            $value = $this->db->getCheckSql('s.id > 0', 's.' . $column, 'p.' . $column);
+            $parts[] = $this->from(self::TABLE, ['id', 'value' => $this->db->castToText($value)])->distinct()
+                ->joinLeft(['s' => self::TABLE], 's.id = p.id', [])
+                ->joinLeft(['twice' => self::TABLE], 'twice.id < 3', [])
+                ->where('p.id = 1');
+        }
+        $rows = $this->db->fetchAll($this->db->select()->union($parts, \Magento\Framework\DB\Select::SQL_UNION_ALL));
+
+        $this->assertCount(3, $rows);
+        $this->assertSame(['1'], array_values(array_unique(array_column($rows, 'id'))));
+        $this->assertSame([$long, '1'], array_slice(array_column($rows, 'value'), 1));
+    }
+
     public function testLongTextsAreComparedAsInMysql(): void
     {
         $long = str_repeat('слово ', 2500);
@@ -650,5 +669,17 @@ class SelectTest extends OracleTestCase
         $other = $this->from(self::TABLE, ['created_at' => $day])->group($day)
             ->group($this->db->getDateFormatSql('created_at', '%Y'));
         $this->assertNotEmpty($this->db->fetchAll($other));
+    }
+
+    public function testLimitInsideOfAnotherQuery(): void
+    {
+        $this->db->query(
+            'UPDATE `oc_product` SET `name` = "found" WHERE `id` = (SELECT `s`.`id` FROM oc_product s WHERE `s`.`id` > 1 ORDER BY id LIMIT 1)'
+        );
+        $this->assertSame(['2'], $this->db->fetchCol($this->from(self::TABLE, 'id')->where('name = ?', 'found')));
+        $this->assertSame(['3', '4'], $this->db->fetchCol('SELECT id FROM (SELECT `id` FROM `oc_product` ORDER BY `id` LIMIT 2, 2) `t`'));
+        $this->assertSame(['2'], $this->db->fetchCol('SELECT `id` FROM `oc_product` ORDER BY `id` LIMIT 1 OFFSET 1'));
+        $count = 'SELECT COUNT(*) FROM (' . $this->from(self::TABLE, 'id')->where("p.sku <> ')'")->limit(2) . ') AS c';
+        $this->assertSame('2', $this->db->fetchOne($count));
     }
 }

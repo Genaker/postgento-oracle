@@ -217,6 +217,16 @@ class WriteTest extends OracleTestCase
         );
     }
 
+    public function testALongTextIsTakenFromAJoinedTable(): void
+    {
+        $this->addProducts();
+        $long = str_repeat('Довгий ', 6000);
+        $this->db->update(self::TABLE, ['body' => $long], ['id = ?' => 1]);
+        $select = $this->db->select()->join(['q' => self::TABLE], 'q.id = 1', ['body'])->where('p.id = 2');
+        $this->assertSame(1, $this->db->query($this->db->updateFromSelect($select, ['p' => self::TABLE]))->rowCount());
+        $this->assertSame($long, $this->db->fetchOne($this->from(self::TABLE, 'body')->where('id = 2')));
+    }
+
     public function testUpdateAndDeleteFromSelect(): void
     {
         $this->addProducts();

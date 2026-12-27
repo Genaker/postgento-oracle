@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Genaker\OracleCompat\Test\Integration;
 
 use Magento\Framework\DB\Adapter\DuplicateException;
+use Magento\Framework\DB\Adapter\AdapterInterface;
 use Magento\Framework\DB\Ddl\Table;
 use Magento\Framework\DB\Ddl\Trigger;
 
@@ -174,6 +175,25 @@ class TableTest extends OracleTestCase
                 $this->assertFalse($this->db->isTableExists('oc_tmp'));
             }
         }
+    }
+
+    public function testAKeyIsAddedToATemporaryTableWithRows(): void
+    {
+        $this->createProducts();
+        $this->addProducts();
+        $this->db->createTemporaryTable(
+            $this->db->newTable('oc_tmp')->addColumn('id', 'integer')->addColumn('sku', 'text', 64)
+        );
+        $this->db->query($this->db->insertFromSelect($this->from(self::TABLE, ['id', 'sku']), 'oc_tmp', ['id', 'sku']));
+        $before = $this->db->fetchAll($this->from('oc_tmp')->order('id'));
+        $this->db->addIndex('oc_tmp', 'id', ['id'], AdapterInterface::INDEX_TYPE_PRIMARY);
+        $this->db->addIndex('oc_tmp', 'IDX_SKU', ['sku']);
+
+        $this->assertNotEmpty($before);
+        $this->assertSame($before, $this->db->fetchAll($this->from('oc_tmp')));
+        $this->assertSame(['PRIMARY', 'IDX_SKU'], array_keys($this->db->getIndexList('oc_tmp')));
+        $this->assertSame([], $this->db->fetchCol("select table_name from user_tables where table_name like 'ASIDE%'"));
+        $this->db->dropTemporaryTable('oc_tmp');
     }
 
     /**
