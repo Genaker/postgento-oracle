@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<page xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:noNamespaceSchemaLocation="urn:magento:framework:View/Layout/etc/page_configuration.xsd">
+    <body>
+        <referenceContainer name="legal.system">
+            <block class="Magento\Backend\Block\Template" name="oraclecompat.database.version" after="version"
+                   template="Genaker_OracleCompat::database-version.phtml">
+                <arguments>
+                    <argument name="view_model" xsi:type="object">Genaker\OracleCompat\ViewModel\DatabaseVersion</argument>
+                </arguments>
+            </block>
+        </referenceContainer>
+    </body>
+</page>

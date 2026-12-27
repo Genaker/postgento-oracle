@@ -57,6 +57,9 @@ bin/magento setup:install --db-engine=oracle --db-host=127.0.0.1:1521 --db-name=
 
 `db-name` is the name of the service.
 
+The admin shows the name and the version of the database at the bottom of every page, under the
+version of Magento.
+
 ## Settings
 
 ```php

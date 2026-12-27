@@ -35,6 +35,16 @@ class MysqlQuestionsTest extends OracleTestCase
         $this->assertFalse($this->db->fetchOne($byName, ['other']));
     }
 
+    public function testTheAdminNamesTheDatabase(): void
+    {
+        $resourceConnection = $this->createStub(\Magento\Framework\App\ResourceConnection::class);
+        $resourceConnection->method('getConnection')->willReturn($this->db);
+        [$name, $version] = (new \Genaker\OracleCompat\ViewModel\DatabaseVersion($resourceConnection))->get();
+        $this->assertStringStartsWith('Oracle', $name);
+        $this->assertStringNotContainsString('Release', $name);
+        $this->assertMatchesRegularExpression('/^\d+(\.\d+)+$/', $version);
+    }
+
     public function testATriggerIsRestoredFromItsText(): void
     {
         $this->createTrigger();
