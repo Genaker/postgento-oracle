@@ -60,7 +60,34 @@ class RowOrder
             }
         }
         ksort($key);
-        return array_values($key);
+        return array_values(array_diff($key, $this->sorted($select, $alias)));
+    }
+
+    /**
+     * Get the columns of the first table that the select sorts by itself. Each of them once: if the key comes twice,
+     * Oracle does not see that an index has the order already, and sorts the whole table for the first 20 rows.
+     *
+     * @return string[]
+     */
+    private function sorted(OracleSelect $select, string $alias): array
+    {
+        $aliases = array_column($select->getPart(Select::COLUMNS), 2);
+        $isOnlyTable = count($select->getPart(Select::FROM)) === 1;
+        $columns = [];
+        foreach ($select->getPart(Select::ORDER) ?: [] as $item) {
+            $isColumn = preg_match(
+                '/^\s*(?:["`]?(\w+)["`]?\s*\.\s*)?["`]?(\w+)["`]?(?:\s+(?:asc|desc))?\s*$/i',
+                (string) (is_array($item) ? $item[0] : $item),
+                $match,
+                PREG_UNMATCHED_AS_NULL
+            );
+            if ($isColumn && ($match[1] === $alias
+                || $match[1] === null && $isOnlyTable && !in_array($match[2], $aliases, true))
+            ) {
+                $columns[] = $alias . '.' . $match[2];
+            }
+        }
+        return $columns;
     }
 
     /**

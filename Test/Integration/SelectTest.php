@@ -789,4 +789,25 @@ class SelectTest extends OracleTestCase
         $two = 'SELECT a.body, b.body, a.id FROM oc_product a JOIN oc_product b ON b.id = a.id WHERE a.id = 1';
         $this->assertSame(['body' => 'short', 'id' => '1'], $this->db->fetchRow($two));
     }
+
+    /**
+     * The key once in ORDER BY: twice, and Oracle would read and sort the whole table to give the first rows
+     */
+    public function testTheKeyIsSortedByOnce(): void
+    {
+        $byId = [
+            $this->from(self::TABLE)->order('p.id DESC'),
+            $this->from(self::TABLE)->order(new \Zend_Db_Expr('p.id DESC')),
+            $this->from(self::TABLE)->order(['p.id DESC', 'p.name']),
+            $this->from(self::TABLE, ['sku'])->order('id DESC'),
+        ];
+        foreach ($byId as $select) {
+            $sql = $select->limit(2)->assembleForResult();
+            $this->assertSame(1, preg_match_all('/\bid\b/i', substr($sql, (int) strpos($sql, 'ORDER BY'))), $sql);
+            $this->assertSame(['SKU-6', 'SKU-5'], array_column($this->db->fetchAll($select), 'sku'));
+        }
+        // Another column has the name of the key here, so the key itself is still needed
+        $select = $this->from(self::TABLE, ['id' => 'store_id', 'sku'])->order('id DESC');
+        $this->assertStringContainsString('"p"."id" ASC', $select->assembleForResult());
+    }
 }
