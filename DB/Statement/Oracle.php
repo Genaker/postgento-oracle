@@ -176,12 +176,20 @@ class Oracle extends \Zend_Db_Statement_Pdo
             [$type, $scale] = $columns[$name];
             $result[$key] = $value === null ? null : match ($type) {
                 'NUMBER' => $this->number((string) $value, $scale),
-                'RAW' => hex2bin($value),
-                'BLOB' => $value,
+                'RAW' => $this->binary(hex2bin($value)),
+                'BLOB' => $this->binary($value),
                 default => EmptyText::fromDatabase($value),
             };
         }
         return $result;
+    }
+
+    /**
+     * One zero byte is the stored empty value, all other bytes stay
+     */
+    private function binary(string $value): string
+    {
+        return $value === EmptyText::STORED ? '' : $value;
     }
 
     /**

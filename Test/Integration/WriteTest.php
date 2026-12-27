@@ -181,6 +181,16 @@ class WriteTest extends OracleTestCase
         $this->assertSame(['a', 'b'], $this->db->fetchCol($this->from(self::TABLE, 'sku')->order('id')));
     }
 
+    public function testBinaryFilesKeepTheirBytes(): void
+    {
+        $files = ['', "a\0b", "\0\0", 'text', null];
+        foreach ($files as $key => $file) {
+            $this->db->insert(self::TABLE, ['id' => $key + 1, 'sku' => "file-$key", 'file' => $file]);
+        }
+
+        $this->assertSame($files, $this->db->fetchCol($this->from(self::TABLE, 'file')->order('id')));
+    }
+
     public function testManyRows(): void
     {
         $this->addProducts(3000);
@@ -264,6 +274,21 @@ class WriteTest extends OracleTestCase
                 ->where('id = 1');
             $this->db->query($this->db->insertFromSelect($select, 'oc_not_null', ['id', 'number', 'note'], $mode));
             $this->assertSame(['id' => '1', 'number' => '0.0000', 'note' => ''], $this->db->fetchRow($this->from('oc_not_null')));
+        }
+
+        // IF() is not known to Oracle, so this query is corrected first and gets the zero after that
+        $select = $this->from(self::TABLE, ['id', 'number' => new \Zend_Db_Expr('IF(id, NULL, 5)'), 'note' => 'sku'])
+            ->where('id = 2');
+        $this->db->query($this->db->insertFromSelect($select, 'oc_not_null', ['id', 'number', 'note'], 1));
+        $this->assertSame('0.0000', $this->db->fetchOne($this->from('oc_not_null', 'number')->where('id = 2')));
+
+        // Several rows are written as in MySQL
+        $rows = [['id' => 3, 'number' => null, 'note' => null], ['id' => 4, 'number' => 7, 'note' => 'x']];
+        $this->db->insertOnDuplicate('oc_not_null', $rows, ['number', 'note']);
+        $this->db->insertMultiple('oc_not_null', [['id' => 5, 'number' => null, 'note' => null], ['id' => 6, 'number' => 1, 'note' => 'y']]);
+        foreach ([3, 5] as $id) {
+            $row = $this->db->fetchRow($this->from('oc_not_null')->where('id = ?', $id));
+            $this->assertSame(['id' => (string) $id, 'number' => '0.0000', 'note' => ''], $row);
         }
     }
 }

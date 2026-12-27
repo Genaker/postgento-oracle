@@ -354,7 +354,7 @@ class SelectTest extends OracleTestCase
         $rows = $this->db->fetchAll(
             $this->from('oc_sort', ['*'])->distinct()
                 ->join(['s' => 'oc_sort'], 's.id = p.id', ['*', 'twice' => new \Zend_Db_Expr('s.store_id * 2')])
-                ->order(new \Zend_Db_Expr('(p.id * -1) ASC'))->limit(2)
+                ->order(new \Zend_Db_Expr('(p.id * -1)ASC'))->limit(2)
         );
         $this->assertSame([2, true], [count($rows), $rows[0]['id'] > $rows[1]['id']]);
         $this->assertSame((int) $rows[0]['store_id'] * 2, (int) $rows[0]['twice']);
@@ -383,5 +383,29 @@ class SelectTest extends OracleTestCase
             $this->from(self::TABLE, ['name', 'all' => new \Zend_Db_Expr('COUNT(*)')])
                 ->group('p.name')->having('p.store_id > ?', 0)->having('COUNT(*) > ?', 0)
         ));
+    }
+
+    public function testABinaryColumnIsComparedWithText(): void
+    {
+        $this->db->createTable(
+            $this->db->newTable('oc_binary')
+                ->addColumn('id', 'integer', null, ['nullable' => false, 'primary' => true])
+                ->addColumn('uuid', 'varbinary', 39, [])
+        );
+        $this->db->insertMultiple('oc_binary', [['id' => 1, 'uuid' => '5a12-c1'], ['id' => 2, 'uuid' => 'b8, e2'], ['id' => 3, 'uuid' => '']]);
+        $ids = fn (string $where, $value = null): array
+            => $this->db->fetchCol($this->from('oc_binary', 'id')->where($where, $value)->order('id'));
+
+        $this->assertSame(['5a12-c1', 'b8, e2', ''], $this->db->fetchCol($this->from('oc_binary', 'uuid')->order('id')));
+        $this->assertSame(['1'], $ids('uuid = ?', '5a12-c1'));
+        $this->assertSame(['1'], $ids('p.uuid = ? AND id = 1', '5a12-c1'));
+        $this->assertSame(['3'], $ids('uuid = ?', ''));
+        $this->assertSame(['2', '3'], $ids('uuid <> ?', '5a12-c1'));
+        $this->assertSame(['1', '2'], $ids('uuid IN (?)', ['5a12-c1', 'b8, e2']));
+        $this->assertSame(['3'], $ids('uuid NOT IN (?)', ['5a12-c1', 'b8, e2']));
+        $this->assertSame('2', $this->db->fetchOne('SELECT id FROM oc_binary WHERE uuid = :uuid', ['uuid' => 'b8, e2']));
+
+        $this->db->update('oc_binary', ['uuid' => 'new'], ['uuid = ?' => 'b8, e2']);
+        $this->assertSame(1, $this->db->delete('oc_binary', ['uuid = ?' => 'new']));
     }
 }

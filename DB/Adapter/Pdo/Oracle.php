@@ -10,6 +10,7 @@ use Genaker\OracleCompat\DB\Connection\DdlCache;
 use Genaker\OracleCompat\DB\Connection\ExceptionMapper;
 use Genaker\OracleCompat\DB\Connection\Functions;
 use Genaker\OracleCompat\DB\Connection\Sequences;
+use Genaker\OracleCompat\DB\Dialect\BinaryColumns;
 use Genaker\OracleCompat\DB\Dialect\AggregateWithSelect;
 use Genaker\OracleCompat\DB\Dialect\ColumnType;
 use Genaker\OracleCompat\DB\Dialect\EmptyText;
@@ -90,6 +91,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         private readonly Functions $functions,
         private readonly MixedComparison $mixedComparison,
         private readonly LongTexts $longTexts,
+        private readonly BinaryColumns $binaryColumns,
         private readonly MysqlFunctions $mysqlFunctions,
         private readonly AggregateWithSelect $aggregateWithSelect,
         array $config = []
@@ -177,6 +179,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         }
         $bind = is_array($bind) ? $bind : [$bind];
         $sql = (string) $sql;
+        $others = $this->otherSql[$sql] ?? [];
         if (preg_match('/^\s*(?:create|drop)\s+t/i', $sql) && $this->changedAsInMysql($sql)) {
             $sql = 'select 1 from dual';
         }
@@ -189,6 +192,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
             $sql = $this->mysqlFunctions->translate($sql);
         }
         $sql = $this->longTexts->ignoreCase($sql, $this->describeTable(...));
+        $sql = $this->binaryColumns->compare($sql, $this->describeTable(...));
         [$statement, $values, $names] = $this->sqlText->prepare($sql, $bind);
         $isOwnWrite = $this->isOwnWrite;
         $this->isOwnWrite = false;
@@ -213,25 +217,25 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
             if (in_array($code, ExceptionMapper::NOT_UNDERSTOOD, true)) {
                 $corrected = $this->mysqlFunctions->translate($sql);
                 if ($corrected !== $sql) {
-                    return $this->query($corrected, $bind);
+                    return $this->queryCorrected($corrected, $bind, $others);
                 }
             }
             if (in_array($code, ExceptionMapper::NOT_A_NUMBER, true)) {
                 [$corrected, $correctedBind] = $this->mixedComparison->correct($sql, $bind, $this->describeTable(...));
                 if ($corrected !== $sql || $correctedBind !== $bind) {
-                    return $this->query($corrected, $correctedBind);
+                    return $this->queryCorrected($corrected, $correctedBind, $others);
                 }
             }
             if (in_array($code, ExceptionMapper::LONG_TEXT, true)) {
                 $corrected = $this->longTexts->correct($sql, $this->describeTable(...));
                 if ($corrected !== $sql) {
-                    return $this->query($corrected, $bind);
+                    return $this->queryCorrected($corrected, $bind, $others);
                 }
             }
             if ($code === ExceptionMapper::NOT_GROUPED) {
                 $corrected = $this->aggregateWithSelect->correct($sql);
                 if ($corrected !== $sql) {
-                    return $this->query($corrected, $bind);
+                    return $this->queryCorrected($corrected, $bind, $others);
                 }
             }
             $result = $this->readLongTexts($e, $sql, $bind);
@@ -239,7 +243,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
                 return $result;
             }
             $mapped = $this->exceptionMapper->map($e, $sql);
-            $second = $this->otherSql[$sql][$code] ?? null;
+            $second = $others[$code] ?? null;
             if ($second !== null) {
                 return $this->query($second, $bind);
             }
@@ -251,6 +255,17 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
             $this->afterWrite(strtolower($match[1]), $sql);
         }
         return $result;
+    }
+
+    /**
+     * Run a corrected query. It keeps what to run instead of it after an error.
+     */
+    private function queryCorrected(string $sql, array $bind, array $others)
+    {
+        foreach ($others as $code => $other) {
+            $this->rememberOther($sql, $code, $other);
+        }
+        return $this->query($sql, $bind);
     }
 
     /**
@@ -1765,6 +1780,31 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
                 throw new \Zend_Db_Exception('Invalid data for insert');
             }
             $rows[] = $this->bindCoercer->coerce($describe, array_replace($columns, $row));
+        }
+        return count($rows) > 1 ? $this->withoutNull($describe, $rows) : $rows;
+    }
+
+    /**
+     * MySQL refuses NULL for a NOT NULL column in one row, but writes 0 or an empty text when there are several rows
+     */
+    private function withoutNull(array $describe, array $rows): array
+    {
+        $values = [];
+        foreach (array_keys($rows[0]) as $name) {
+            $column = $describe[$name] ?? null;
+            if ($column === null || $column['NULLABLE'] || $column['IDENTITY']
+                || in_array($column['DATA_TYPE'], ['timestamp', 'datetime', 'date'], true)
+            ) {
+                continue;
+            }
+            $isText = in_array($column['DATA_TYPE'], ['varchar', 'char', 'text', 'mediumtext', 'longtext', 'json'], true)
+                || str_contains($column['DATA_TYPE'], 'blob') || str_contains($column['DATA_TYPE'], 'binary');
+            $values[$name] = $isText ? '' : '0';
+        }
+        foreach ($rows as $key => $row) {
+            foreach ($values as $name => $value) {
+                $rows[$key][$name] = $row[$name] ?? $value;
+            }
         }
         return $rows;
     }

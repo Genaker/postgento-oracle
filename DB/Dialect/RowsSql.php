@@ -92,7 +92,7 @@ class RowsSql
             return $value;
         }
         return in_array($column['DATA_TYPE'] ?? '', self::BINARY, true)
-            ? bin2hex((string) $value)
+            ? bin2hex(EmptyText::toDatabase((string) $value))
             : EmptyText::toDatabase((string) $value);
     }
 

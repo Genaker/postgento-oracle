@@ -43,7 +43,7 @@ class DistinctOrder
         foreach ($order as $position => $item) {
             [$value, $direction] = is_array($item) ? $item : [$item, null];
             $sql = is_string($value) ? $adapter->quoteIdentifier($value) : (string) $value;
-            if ($direction === null && preg_match('/^(.*\S)\s+(asc|desc)\s*$/is', $sql, $match)) {
+            if ($direction === null && preg_match('/^(.*\S)(?:\s+|(?<=\)))(asc|desc)\s*$/is', $sql, $match)) {
                 [, $sql, $direction] = $match;
             }
             $name = $known[$this->plain($sql)] ?? null;

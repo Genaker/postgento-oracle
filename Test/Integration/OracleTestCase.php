@@ -10,6 +10,7 @@ use Genaker\OracleCompat\DB\Connection\DdlCache;
 use Genaker\OracleCompat\DB\Connection\ExceptionMapper;
 use Genaker\OracleCompat\DB\Connection\Functions;
 use Genaker\OracleCompat\DB\Connection\Sequences;
+use Genaker\OracleCompat\DB\Dialect\BinaryColumns;
 use Genaker\OracleCompat\DB\Dialect\ColumnType;
 use Genaker\OracleCompat\DB\Dialect\ColumnKinds;
 use Genaker\OracleCompat\DB\Dialect\LongTexts;
@@ -97,6 +98,7 @@ abstract class OracleTestCase extends TestCase
             new Functions(),
             new MixedComparison(new ColumnKinds()),
             new LongTexts(new ColumnKinds()),
+            new BinaryColumns(new ColumnKinds()),
             new MysqlFunctions(),
             new \Genaker\OracleCompat\DB\Dialect\AggregateWithSelect(),
             [

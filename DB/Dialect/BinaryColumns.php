@@ -1,0 +1,59 @@
+<?php
+declare(strict_types=1);
+
+namespace Genaker\OracleCompat\DB\Dialect;
+
+/**
+ * Comparisons of binary columns (RAW) with texts.
+ *
+ * Oracle gives no error there: it turns the binary value into hexadecimal numbers, so nothing is ever found.
+ */
+class BinaryColumns
+{
+    private const VALUE = '\'(?:[^\']|\'\')*\'|\?|:\w+|chr\(0\)';
+
+    private const COMPARISON = '/\'(?:[^\']|\'\')*\'(*SKIP)(*F)'
+        . '|(?<![\w."`])((?:["`]?\w+["`]?\s*\.\s*)?["`]?[a-z_]\w*["`]?)(\s*(?:=|<>|!=|<=|>=|<|>)\s*|\s+(?:not\s+)?in\s*\(\s*)'
+        . '((?:' . self::VALUE . ')(?:\s*,\s*(?:' . self::VALUE . '))*)/i';
+
+    /** The question about the columns is a query with comparisons too */
+    private bool $isReading = false;
+
+    public function __construct(private readonly ColumnKinds $columnKinds)
+    {
+    }
+
+    /**
+     * Turn the texts that are compared with binary columns into binary values
+     *
+     * @param callable $describe Gives the columns of a table, or an empty array
+     */
+    public function compare(string $sql, callable $describe): string
+    {
+        if ($this->isReading || !preg_match(self::COMPARISON, $sql)) {
+            return $sql;
+        }
+        $this->isReading = true;
+        try {
+            $kinds = $this->columnKinds->read($sql, $describe);
+        } finally {
+            $this->isReading = false;
+        }
+        if (!in_array(ColumnKinds::BINARY, $kinds[''], true)) {
+            return $sql;
+        }
+        return (string) preg_replace_callback(
+            self::COMPARISON,
+            function (array $match) use ($kinds): string {
+                if ($this->columnKinds->of($match[1], $kinds) !== ColumnKinds::BINARY) {
+                    return $match[0];
+                }
+                // Only a list in brackets has more than one value
+                $isList = str_ends_with(rtrim($match[2]), '(');
+                return $match[1] . $match[2]
+                    . preg_replace('/' . self::VALUE . '/', 'utl_raw.cast_to_raw($0)', $match[3], $isList ? -1 : 1);
+            },
+            $sql
+        );
+    }
+}
