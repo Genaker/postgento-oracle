@@ -640,4 +640,15 @@ class SelectTest extends OracleTestCase
         $this->assertStringNotContainsStringIgnoringCase('order by', (string) $inner);
         $this->assertSame(['1', '2'], $this->db->fetchCol($this->from('oc_order', 'id')->where('id IN (?)', $inner)));
     }
+
+    public function testGroupsAreSortedByAnExpressionWithTheNameOfItsColumn(): void
+    {
+        $day = $this->db->getDateFormatSql('created_at', '%Y-%m-%d');
+        $select = $this->from(self::TABLE, ['created_at' => $day, 'number' => new \Zend_Db_Expr('COUNT(*)')])->group($day);
+        $this->assertNotEmpty($this->db->fetchAll($select));
+
+        $other = $this->from(self::TABLE, ['created_at' => $day])->group($day)
+            ->group($this->db->getDateFormatSql('created_at', '%Y'));
+        $this->assertNotEmpty($this->db->fetchAll($other));
+    }
 }
