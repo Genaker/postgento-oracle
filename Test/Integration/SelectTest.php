@@ -346,4 +346,42 @@ class SelectTest extends OracleTestCase
         $this->assertSame(['share' => '100'], $this->db->fetchRow($select));
         $this->assertSame('0', $this->db->fetchOne($select->where('store_id IN (?)', [100])));
     }
+
+    public function testSortingOfWholeRowsAndOfRepeatedNames(): void
+    {
+        $this->db->createTable($this->db->newTable('oc_sort')->addColumn('id', 'integer')->addColumn('store_id', 'integer'));
+        $this->db->insertMultiple('oc_sort', [['id' => 1, 'store_id' => 7], ['id' => 2, 'store_id' => 8], ['id' => 3, 'store_id' => 9]]);
+        $rows = $this->db->fetchAll(
+            $this->from('oc_sort', ['*'])->distinct()
+                ->join(['s' => 'oc_sort'], 's.id = p.id', ['*', 'twice' => new \Zend_Db_Expr('s.store_id * 2')])
+                ->order(new \Zend_Db_Expr('(p.id * -1) ASC'))->limit(2)
+        );
+        $this->assertSame([2, true], [count($rows), $rows[0]['id'] > $rows[1]['id']]);
+        $this->assertSame((int) $rows[0]['store_id'] * 2, (int) $rows[0]['twice']);
+
+        $select = $this->from(self::TABLE, ['number' => 'store_id', 'name'])
+            ->columns(['number' => new \Zend_Db_Expr('COUNT(*)')])->group('name')->order('number DESC')->limit(1);
+        $this->assertSame($this->db->fetchOne($this->from(self::TABLE, ['c' => new \Zend_Db_Expr('COUNT(*)')])
+            ->group('name')->order('c DESC')->limit(1)), $this->db->fetchRow($select)['number']);
+
+        $this->assertNotEmpty($this->db->fetchCol(
+            $this->from(self::TABLE, 'id')->where('TIME_TO_SEC(TIMEDIFF(CURRENT_TIMESTAMP, `updated_at`)) >= 0')
+        ));
+    }
+
+    public function testExpressionsAsTextAndConditionsOfGroups(): void
+    {
+        // Core sometimes gives an expression as a text
+        $row = $this->db->fetchRow($this->from(self::TABLE, [
+            'both' => (string) $this->db->getConcatSql(['p.sku', "' '", 'p.name']),
+            'part' => (string) $this->db->getSubstringSql('p.sku', 1, 3),
+            'size' => (string) $this->db->getLengthSql('p.sku'),
+        ])->where('id = 1'));
+        $this->assertSame(['part' => 'SKU', 'size' => '5'], array_slice($row, 1));
+
+        $this->assertNotEmpty($this->db->fetchAll(
+            $this->from(self::TABLE, ['name', 'all' => new \Zend_Db_Expr('COUNT(*)')])
+                ->group('p.name')->having('p.store_id > ?', 0)->having('COUNT(*) > ?', 0)
+        ));
+    }
 }

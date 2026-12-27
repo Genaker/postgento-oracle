@@ -123,6 +123,28 @@ class RowsSql
                 $key
             ));
         }
+        return $this->mergeOn($table, $source, $columns, implode(' or ', $conditions), $updates);
+    }
+
+    /**
+     * Build MERGE for a table with several keys. As in MySQL, a row is there if it has any of them, the primary one first.
+     *
+     * @param string[][] $keys Columns of each key, the primary one is the last
+     * @param array<string, string> $updates Column => SQL, where t is the stored row and s the new one
+     */
+    public function mergeByAnyKey(string $table, string $source, array $columns, array $keys, array $updates): string
+    {
+        $found = array_map(static fn (array $key): string => sprintf(
+            '(select k.rowid from %s k where %s)',
+            Name::quote($table),
+            implode(' and ', array_map(static fn (string $column) => sprintf('k.%1$s = n.%1$s', Name::quote($column)), $key))
+        ), array_reverse($keys));
+        $source = 'select n.*, coalesce(' . implode(', ', $found) . ") stored_rowid from ($source) n";
+        return $this->mergeOn($table, $source, $columns, 't.rowid = s.stored_rowid', $updates);
+    }
+
+    private function mergeOn(string $table, string $source, array $columns, string $condition, array $updates): string
+    {
         $set = [];
         foreach ($updates as $column => $sql) {
             $set[] = 't.' . Name::quote($column) . ' = ' . $sql;
@@ -132,7 +154,7 @@ class RowsSql
             'merge into %s t using (%s) s on (%s)%s when not matched then insert (%s) values (s.%s)',
             Name::quote($table),
             $source,
-            implode(' or ', $conditions),
+            $condition,
             $set ? ' when matched then update set ' . implode(', ', $set) : '',
             implode(', ', $names),
             implode(', s.', $names)

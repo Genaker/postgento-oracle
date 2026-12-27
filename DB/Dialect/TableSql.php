@@ -131,7 +131,7 @@ class TableSql
     /**
      * What MySQL writes into a NOT NULL column that got no value
      */
-    private function implicitDefault(array $column): string
+    public function implicitDefault(array $column): string
     {
         $type = $column['DATA_TYPE'];
         return match (true) {

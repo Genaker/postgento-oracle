@@ -1832,7 +1832,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
     }
 
     /**
-     * Try the keys one after another: Oracle does not change the columns by which the rows are found
+     * Find the rows by the first key. If another key stops that, the rows are searched by all of them.
      */
     private function mergeByKeys(
         string $table,
@@ -1846,17 +1846,18 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         if ($fields === null) {
             return $this->write($this->rowsSql->merge($table, $source, $columns, $keys, []), $bind);
         }
-        foreach ($keys as $position => $key) {
-            $updates = $this->updates($fields, $key, $describe);
-            try {
-                return $this->write($this->rowsSql->merge($table, $source, $columns, [$key], $updates), $bind);
-            } catch (DuplicateException $e) {
-                if (!isset($keys[$position + 1])) {
-                    throw $e;
-                }
+        $updates = $this->updates($fields, $keys[0], $describe);
+        try {
+            return $this->write($this->rowsSql->merge($table, $source, $columns, [$keys[0]], $updates), $bind);
+        } catch (DuplicateException $e) {
+            // With the ids, if at least one row has it
+            $keys = $this->keys($table, $columns, []);
+            if (count($keys) === 1) {
+                throw $e;
             }
         }
-        return 0;
+        $updates = $this->updates($fields, [], $describe);
+        return $this->write($this->rowsSql->mergeByAnyKey($table, $source, $columns, $keys, $updates), $bind);
     }
 
     /**
@@ -1958,7 +1959,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         );
         $isPlain = $mode === false || $mode === 0;
         $keys = $isPlain ? [] : $this->keys($table, $fields, []);
-        $source = $keys || $longTexts ? $this->withNames($select, $fields) : $select->assemble();
+        $source = $this->withNames($select, $fields);
         $build = fn (string $source) => $keys
             ? $this->mergeFromSelect($table, $source, $fields, $keys, $mode === self::INSERT_IGNORE, $describe)
             : sprintf('INSERT INTO %s (%s) %s', Name::quote($table), $this->tableSql->names($fields), $source);
@@ -1974,7 +1975,36 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
                 $build('select ' . implode(', ', $columns) . ' from (' . $source . ') q')
             );
         }
+        $this->rememberWithoutNull($sql, $source, $fields, $describe, $build);
         return $sql;
+    }
+
+    /**
+     * MySQL writes 0 or an empty text when a select gives NULL for a column that does not take it
+     */
+    private function rememberWithoutNull(string $sql, string $source, array $fields, array $describe, callable $build): void
+    {
+        $columns = [];
+        $isChanged = false;
+        foreach ($fields as $field) {
+            $column = $describe[$field] ?? null;
+            $name = Name::quote($field);
+            if ($column === null || $column['NULLABLE'] || $column['IDENTITY']
+                || in_array($column['DATA_TYPE'], ['timestamp', 'datetime', 'date'], true)
+            ) {
+                $columns[] = "q.$name";
+                continue;
+            }
+            $default = substr($this->tableSql->implicitDefault($column), strlen(' default '));
+            $columns[] = "nvl(q.$name, $default) $name";
+            $isChanged = true;
+        }
+        if ($isChanged) {
+            $other = $build('select ' . implode(', ', $columns) . ' from (' . $source . ') q');
+            foreach (ExceptionMapper::NULL_IN_COLUMN as $code) {
+                $this->rememberOther($sql, $code, $other);
+            }
+        }
     }
 
     /**
@@ -1988,6 +2018,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         bool $isIgnore,
         array $describe
     ): string {
+        $allKeys = $keys;
         $keys = $isIgnore ? $keys : [$keys[0]];
         $updates = $isIgnore ? [] : $this->updates($fields, $keys[0], $describe);
         $sql = $this->rowsSql->merge($table, $source, $fields, $keys, $updates);
@@ -1997,7 +2028,11 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
             $this->tableSql->names($keys[0]),
             $source
         );
-        $this->rememberOther($sql, ExceptionMapper::DUPLICATE, $this->rowsSql->merge($table, $once, $fields, $keys, $updates));
+        $other = count($allKeys) > 1 && !$isIgnore
+            ? $this->rowsSql->mergeByAnyKey($table, $once, $fields, $allKeys, $this->updates($fields, [], $describe))
+            : $this->rowsSql->merge($table, $once, $fields, $keys, $updates);
+        $this->rememberOther($sql, ExceptionMapper::DUPLICATE, $other);
+        $this->rememberOther($sql, ExceptionMapper::ROWS_NOT_STABLE, $other);
         return $sql;
     }
 

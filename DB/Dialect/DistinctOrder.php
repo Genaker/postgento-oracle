@@ -28,7 +28,8 @@ class DistinctOrder
         }
         $adapter = $select->getConnection();
         $names = $known = [];
-        foreach ($select->getPart(Select::COLUMNS) as [$table, $column, $alias]) {
+        $columns = $this->columns($select);
+        foreach ($columns as [$table, $column, $alias]) {
             $name = $alias ?? $column;
             if (!is_string($name) || $name === Select::SQL_WILDCARD) {
                 return null;
@@ -37,7 +38,6 @@ class DistinctOrder
             $sql = is_string($column) ? $adapter->quoteIdentifier($table ? [$table, $column] : [$column]) : (string) $column;
             $known[$this->plain($name)] = $known[$this->plain($sql)] = $name;
         }
-        $columns = $select->getPart(Select::COLUMNS);
         $outer = [];
         $isChanged = false;
         foreach ($order as $position => $item) {
@@ -63,6 +63,25 @@ class DistinctOrder
         $names = implode(', ', $names);
         return "SELECT $names FROM (" . $inner->assembleAsIs() . ") \"rows_to_sort\" GROUP BY $names ORDER BY "
             . implode(', ', $outer);
+    }
+
+    /**
+     * Name every column of the result once
+     */
+    private function columns(OracleSelect $select): array
+    {
+        $columns = [];
+        foreach ($select->getPart(Select::COLUMNS) as $item) {
+            [$table, $column, $alias] = $item;
+            $all = $column === Select::SQL_WILDCARD ? (new GroupedColumns())->allColumns($select, (string) $table) : [$item];
+            foreach ($all as [$table, $column, $alias]) {
+                $name = $alias ?? (is_string($column) ? $column : count($columns));
+                // PHP gets only the last one of columns with the same name
+                unset($columns[$name]);
+                $columns[$name] = [$table, $column, $alias];
+            }
+        }
+        return array_values($columns);
     }
 
     /**

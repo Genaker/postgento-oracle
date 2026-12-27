@@ -224,4 +224,46 @@ class WriteTest extends OracleTestCase
         $this->db->rollBack();
         $this->assertSame('written', $this->db->fetchOne($this->from(self::TABLE, 'name')->where('id = 1')));
     }
+
+    /**
+     * The grid of orders is written so when an order gets another number
+     */
+    public function testARowIsFoundByAnyOfItsKeys(): void
+    {
+        $this->addProducts();
+        $this->db->addIndex(self::TABLE, 'OC_ANY_KEY', ['sku', 'store_id'], 'unique');
+
+        $select = $this->from(self::TABLE, ['id', 'sku' => new \Zend_Db_Expr("CONCAT('new ', p.id)"), 'store_id', 'name'])
+            ->where('id < 3');
+        $this->db->query($this->db->insertFromSelect($select, self::TABLE, ['id', 'sku', 'store_id', 'name'], 1));
+        $this->assertSame(['new 1', 'new 2', 'SKU-3'], $this->db->fetchCol($this->from(self::TABLE, 'sku')->order('id')));
+
+        // The first by its id, the second by its sku, and the last is new
+        $this->db->insertOnDuplicate(self::TABLE, [
+            ['id' => 1, 'sku' => 'by id', 'store_id' => 1, 'name' => 'a'],
+            ['id' => null, 'sku' => 'new 2', 'store_id' => 2, 'name' => 'b'],
+            ['id' => null, 'sku' => 'last', 'store_id' => 2, 'name' => 'c'],
+        ]);
+        $this->assertSame(
+            ['by id' => 'a', 'new 2' => 'b', 'SKU-3' => 'odd', 'last' => 'c'],
+            $this->db->fetchPairs($this->from(self::TABLE, ['sku', 'name'])->order('id'))
+        );
+    }
+
+    public function testNullFromASelectBecomesZeroOrAnEmptyText(): void
+    {
+        $this->db->createTable(
+            $this->db->newTable('oc_not_null')
+                ->addColumn('id', 'integer', null, ['nullable' => false, 'primary' => true])
+                ->addColumn('number', 'decimal', '12,4', ['nullable' => false])
+                ->addColumn('note', 'text', 20, ['nullable' => false])
+        );
+        $this->addProducts();
+        foreach ([0, 1] as $mode) {
+            $select = $this->from(self::TABLE, ['id', 'number' => new \Zend_Db_Expr('NULL'), 'note' => new \Zend_Db_Expr('NULL')])
+                ->where('id = 1');
+            $this->db->query($this->db->insertFromSelect($select, 'oc_not_null', ['id', 'number', 'note'], $mode));
+            $this->assertSame(['id' => '1', 'number' => '0.0000', 'note' => ''], $this->db->fetchRow($this->from('oc_not_null')));
+        }
+    }
 }

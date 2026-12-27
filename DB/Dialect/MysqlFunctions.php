@@ -11,7 +11,7 @@ namespace Genaker\OracleCompat\DB\Dialect;
 class MysqlFunctions
 {
     private const CALL = '/\'(?:[^\']|\'\')*\'(*SKIP)(*FAIL)'
-        . '|(?<![\w."`$])(IFNULL|IF|GROUP_CONCAT|CONCAT_WS|TIMESTAMPDIFF|UTC_TIMESTAMP|UNIX_TIMESTAMP)\s*\(/i';
+        . '|(?<![\w."`$])(IFNULL|IF|GROUP_CONCAT|CONCAT_WS|TIMESTAMPDIFF|UTC_TIMESTAMP|UNIX_TIMESTAMP|TIME_TO_SEC)\s*\(/i';
 
     private const CONDITION = '/[<>=]|\b(?:is|like|in|between|and|or|not|exists)\b/i';
 
@@ -95,6 +95,7 @@ class MysqlFunctions
             $name === 'IF' && $count === 3 => 'CASE WHEN ' . $this->condition($arguments[0])
                 . " THEN $arguments[1] ELSE $arguments[2] END",
             $name === 'UTC_TIMESTAMP' => 'sys_extract_utc(systimestamp)',
+            $name === 'TIME_TO_SEC' => $this->secondsBetween($arguments[0]),
             $name === 'UNIX_TIMESTAMP' => $this->seconds($arguments[0] ?? ''),
             $name === 'TIMESTAMPDIFF' && $count === 3 => $this->difference(...$arguments),
             $name === 'CONCAT_WS' && $count > 1 => $this->joined($arguments),
@@ -120,6 +121,18 @@ class MysqlFunctions
         return $parts === null
             ? null
             : "trunc(round((($to + 0) - ($from + 0)) * 86400) / " . 86400 / $parts . ')';
+    }
+
+    /**
+     * TIME_TO_SEC(TIMEDIFF(to, from))
+     */
+    private function secondsBetween(string $sql): ?string
+    {
+        if (!preg_match('/^TIMEDIFF\s*\(/i', $sql, $match)) {
+            return null;
+        }
+        $arguments = $this->arguments($sql, strlen($match[0]), $end);
+        return count($arguments ?? []) === 2 ? $this->difference('SECOND', $arguments[1], $arguments[0]) : null;
     }
 
     /**

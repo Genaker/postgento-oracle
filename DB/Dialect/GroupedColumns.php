@@ -50,7 +50,7 @@ class GroupedColumns
     }
 
     /**
-     * Adjust the columns and the sorting
+     * Adjust the columns, the conditions of the groups and the sorting
      */
     public function adjust(OracleSelect $select): void
     {
@@ -95,6 +95,10 @@ class GroupedColumns
             $order[] = $direction === null ? $value : [$value, $direction];
         }
         $select->setOrderParts($order);
+        $select->setHavingParts(array_map(
+            fn (string $condition): string => $this->mixed($condition, $grouped, $select, $aliases),
+            $select->getPart(Select::HAVING) ?: []
+        ));
     }
 
     /**
@@ -168,7 +172,7 @@ class GroupedColumns
     /**
      * Name every column of a table instead of "*"
      */
-    private function allColumns(Select $select, string $table): array
+    public function allColumns(Select $select, string $table): array
     {
         $result = [];
         foreach ($select->getPart(Select::FROM) as $alias => $from) {

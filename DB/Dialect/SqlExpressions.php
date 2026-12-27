@@ -123,7 +123,8 @@ class SqlExpressions
             return new \Zend_Db_Expr($sql);
         }
         $conditions = implode(' OR ', array_map(static fn (string $item) => "$item IS NULL", $unknown));
-        return new \Zend_Db_Expr("CASE WHEN $conditions THEN NULL ELSE $sql END");
+        // Magento takes a text without brackets around it for the name of a column
+        return new \Zend_Db_Expr("(CASE WHEN $conditions THEN NULL ELSE $sql END)");
     }
 
     /**
@@ -139,7 +140,7 @@ class SqlExpressions
      */
     public function length(string $text): \Zend_Db_Expr
     {
-        return new \Zend_Db_Expr(sprintf('CASE WHEN %s = %s THEN 0 ELSE LENGTH(%1$s) END', $text, EmptyText::SQL));
+        return new \Zend_Db_Expr(sprintf('(CASE WHEN %s = %s THEN 0 ELSE LENGTH(%1$s) END)', $text, EmptyText::SQL));
     }
 
     /**
@@ -255,7 +256,7 @@ class SqlExpressions
     public function substring(string $text, mixed $position, mixed $length): \Zend_Db_Expr
     {
         return new \Zend_Db_Expr(sprintf(
-            'CASE WHEN %1$s IS NOT NULL THEN COALESCE(SUBSTR(%1$s, %2$s%3$s), %4$s) END',
+            '(CASE WHEN %1$s IS NOT NULL THEN COALESCE(SUBSTR(%1$s, %2$s%3$s), %4$s) END)',
             $text,
             $position,
             $length === null ? '' : ', ' . $length,

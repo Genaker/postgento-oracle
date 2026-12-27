@@ -36,6 +36,12 @@ class ExceptionMapper
 
     public const DUPLICATE = 1;
 
+    /** NULL for a column that does not take it, in INSERT and in UPDATE */
+    public const NULL_IN_COLUMN = [1400, 1407];
+
+    /** MERGE got two rows for one stored row */
+    public const ROWS_NOT_STABLE = 30926;
+
     /** A number is compared with a text that is not a number */
     public const NOT_A_NUMBER = [932, 1722];
 
