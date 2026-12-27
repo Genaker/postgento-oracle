@@ -17,6 +17,7 @@ use Genaker\OracleCompat\DB\Dialect\AggregateWithSelect;
 use Genaker\OracleCompat\DB\Dialect\ColumnType;
 use Genaker\OracleCompat\DB\Dialect\EmptyText;
 use Genaker\OracleCompat\DB\Dialect\LongLists;
+use Genaker\OracleCompat\DB\Dialect\OrderSearch;
 use Genaker\OracleCompat\DB\Dialect\LongTexts;
 use Genaker\OracleCompat\DB\Dialect\MixedComparison;
 use Genaker\OracleCompat\DB\Dialect\MysqlFunctions;
@@ -105,6 +106,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         private readonly MysqlFunctions $mysqlFunctions,
         private readonly AggregateWithSelect $aggregateWithSelect,
         private readonly LongLists $longLists,
+        private readonly OrderSearch $orderSearch,
         private readonly TemporaryTables $temporaryTables,
         array $config = []
     ) {
@@ -208,6 +210,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
             $sql = rtrim($sql, "; \n\r\t");
         }
         $sql = $this->longLists->inQuery($sql);
+        $sql = $this->orderSearch->together($sql);
         if (stripos($sql, 'timestampdiff') !== false) {
             // Oracle has it too, but counts a started day as a whole one
             $sql = $this->mysqlFunctions->translate($sql);

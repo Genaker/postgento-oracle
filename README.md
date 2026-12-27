@@ -142,6 +142,9 @@ first: an open transaction, locks and rows in temporary tables do not reach the 
 connection. Oracle needs a process for each kept connection, so its parameter `processes` has to be higher than the number
 of PHP workers.
 
+The search field of the order list uses an index: `setup:upgrade` creates `SALES_ORDER_GRID_SEARCH` with the order number, both
+names and the e-mail in small letters. It is an ordinary index, Oracle Text is not needed.
+
 The user needs `create session, create table, create sequence, create trigger, create view, create procedure`, space in its
 tablespace, and for the locks `grant execute on sys.dbms_lock`. PHP needs the extension `pdo_oci`.
 
