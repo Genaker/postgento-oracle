@@ -13,6 +13,8 @@ class RowsSql
 {
     /** The driver takes at most 32767 bytes in one parameter */
     public const PIECE = 30000;
+    /** A hash join would mix the rows */
+    private const IN_ORDER = 'no_merge(s) leading(s) use_nl(t)';
     private const LONG_TEXT = ['mediumtext', 'longtext', 'json'];
     private const BINARY = ['blob', 'mediumblob', 'longblob', 'tinyblob', 'varbinary', 'binary'];
 
@@ -148,9 +150,16 @@ class RowsSql
      *
      * @param string[][] $keys Columns of each key
      * @param array<string, string> $updates Column => SQL, where t is the stored row and s the new one
+     * @param bool $isInOrder Take the new rows one after another, so that they get their ids in this order, as in MySQL
      */
-    public function merge(string $table, string $source, array $columns, array $keys, array $updates): string
-    {
+    public function merge(
+        string $table,
+        string $source,
+        array $columns,
+        array $keys,
+        array $updates,
+        bool $isInOrder = false
+    ): string {
         $conditions = [];
         foreach ($keys as $key) {
             $conditions[] = implode(' and ', array_map(
@@ -160,7 +169,11 @@ class RowsSql
         }
         // Oracle often plans the first MERGE while the table is empty. It then takes any index, even one where all rows have
         // the same value, and keeps this plan when the table has grown. So it is told which index has the key.
-        $hint = count($keys) === 1 ? sprintf(' /*+ index(t (%s)) */', strtoupper(implode(' ', reset($keys)))) : '';
+        $hints = count($keys) === 1 ? [sprintf('index(t (%s))', strtoupper(implode(' ', reset($keys))))] : [];
+        if ($isInOrder) {
+            array_unshift($hints, self::IN_ORDER);
+        }
+        $hint = $hints ? ' /*+ ' . implode(' ', $hints) . ' */' : '';
         return $this->mergeOn($table, $source, $columns, implode(' or ', $conditions), $updates, $hint);
     }
 
@@ -170,15 +183,22 @@ class RowsSql
      * @param string[][] $keys Columns of each key, the primary one is the last
      * @param array<string, string> $updates Column => SQL, where t is the stored row and s the new one
      */
-    public function mergeByAnyKey(string $table, string $source, array $columns, array $keys, array $updates): string
-    {
+    public function mergeByAnyKey(
+        string $table,
+        string $source,
+        array $columns,
+        array $keys,
+        array $updates,
+        bool $isInOrder = false
+    ): string {
         $found = array_map(static fn (array $key): string => sprintf(
             '(select k.rowid from %s k where %s)',
             Name::quote($table),
             implode(' and ', array_map(static fn (string $column) => sprintf('k.%1$s = n.%1$s', Name::quote($column)), $key))
         ), array_reverse($keys));
         $source = 'select n.*, coalesce(' . implode(', ', $found) . ") stored_rowid from ($source) n";
-        return $this->mergeOn($table, $source, $columns, 't.rowid = s.stored_rowid', $updates);
+        $hint = $isInOrder ? ' /*+ ' . self::IN_ORDER . ' */' : '';
+        return $this->mergeOn($table, $source, $columns, 't.rowid = s.stored_rowid', $updates, $hint);
     }
 
     private function mergeOn(

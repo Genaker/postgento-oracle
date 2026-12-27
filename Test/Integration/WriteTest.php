@@ -183,6 +183,28 @@ class WriteTest extends OracleTestCase
         $this->assertCount(3, $this->db->fetchAll($this->from()));
     }
 
+    /**
+     * MySQL numbers new rows in the order in which they are given, and Magento reads them in the order of the ids
+     */
+    public function testNewRowsGetTheirIdsInTheGivenOrder(): void
+    {
+        $skus = array_map(static fn (int $number): string => substr(md5((string) $number), 0, 12), range(1, 300));
+        $rows = array_map(static fn (string $sku): array => ['sku' => $sku, 'name' => 'n' . $sku], $skus);
+        $inOrder = fn (): array => $this->db->fetchCol($this->from(self::TABLE, 'sku')->order('id'));
+
+        $this->db->insertArray(self::TABLE, ['sku', 'name'], $rows, AdapterInterface::INSERT_IGNORE);
+        $this->assertSame($skus, $inOrder());
+        $this->db->delete(self::TABLE);
+        $this->db->insertOnDuplicate(self::TABLE, $rows, ['name']);
+        $this->assertSame($skus, $inOrder());
+        $this->db->delete(self::TABLE);
+        $this->db->insertMultiple(self::TABLE, $rows);
+        $this->assertSame($skus, $inOrder());
+        $this->db->delete(self::TABLE);
+        $this->db->insertArray(self::TABLE, ['sku'], ['mediagallery', 'magento'], AdapterInterface::INSERT_IGNORE);
+        $this->assertSame(['mediagallery', 'magento'], $inOrder());
+    }
+
     public function testInsertIgnore(): void
     {
         $this->addProducts();

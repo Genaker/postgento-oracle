@@ -73,7 +73,7 @@ class Database extends AbstractDb
 
     private function connection(): \PDO
     {
-        return (new ConnectionFactory())->connect([
+        return (new ConnectionFactory(new \Genaker\OracleCompat\DB\Connection\Functions()))->connect([
             'host' => $this->_host,
             'dbname' => $this->_schema,
             'username' => $this->_user,

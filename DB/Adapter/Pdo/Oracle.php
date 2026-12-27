@@ -2087,11 +2087,11 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         array $describe
     ): int {
         if ($fields === null) {
-            return $this->write($this->rowsSql->merge($table, $source, $columns, $keys, []), $bind);
+            return $this->write($this->rowsSql->merge($table, $source, $columns, $keys, [], true), $bind);
         }
         $updates = $this->updates($fields, $keys[0], $describe);
         try {
-            return $this->write($this->rowsSql->merge($table, $source, $columns, [$keys[0]], $updates), $bind);
+            return $this->write($this->rowsSql->merge($table, $source, $columns, [$keys[0]], $updates, true), $bind);
         } catch (DuplicateException $e) {
             // With the ids, if at least one row has it
             $keys = $this->keys($table, $columns, []);
@@ -2100,7 +2100,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
             }
         }
         $updates = $this->updates($fields, [], $describe);
-        return $this->write($this->rowsSql->mergeByAnyKey($table, $source, $columns, $keys, $updates), $bind);
+        return $this->write($this->rowsSql->mergeByAnyKey($table, $source, $columns, $keys, $updates, true), $bind);
     }
 
     /**

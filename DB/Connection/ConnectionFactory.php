@@ -17,6 +17,21 @@ class ConnectionFactory
         . " nls_numeric_characters='.,' time_zone='UTC' cursor_sharing=force";
 
     /**
+     * Rows that the driver reads at once. It takes 1 KB of memory for each: with fewer, long texts come one by one.
+     */
+    private const PREFETCH = 4000;
+
+    /** Persistent connections that this request has opened */
+    private static int $persistentCount = 0;
+
+    /**
+     * @param string|null $sapi How PHP runs. Not a default value: setup:di:compile would store its own "cli" here.
+     */
+    public function __construct(private readonly Functions $functions, private readonly ?string $sapi = null)
+    {
+    }
+
+    /**
      * Build the address: host[:port] and the name of the service
      */
     public function dsn(array $config): string
@@ -36,13 +51,26 @@ class ConnectionFactory
         if (!extension_loaded('pdo_oci')) {
             throw new \Zend_Db_Adapter_Exception('The PHP extension pdo_oci is not installed.');
         }
-        $options = [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION, \PDO::ATTR_PREFETCH => 200]
+        $options = [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION, \PDO::ATTR_PREFETCH => self::PREFETCH]
             + array_filter($config['driver_options'] ?? [], 'is_int', ARRAY_FILTER_USE_KEY);
-        if (!empty($config['persistent'])) {
-            $options[\PDO::ATTR_PERSISTENT] = true;
+        $isPersistent = $this->isPersistent($config);
+        if ($isPersistent) {
+            // Each adapter of a request needs its own connection: with one name PHP would give them the same
+            $options[\PDO::ATTR_PERSISTENT] = 'postgento-oracle-' . self::$persistentCount++;
         }
         $connection = new \PDO($this->dsn($config), $config['username'], $config['password'], $options);
         $connection->exec(self::SESSION);
+        if ($isPersistent) {
+            $this->functions->clean($connection);
+        }
         return $connection;
+    }
+
+    /**
+     * Whether PHP keeps the connection for the next request. A command ends together with its connections and may fork.
+     */
+    public function isPersistent(array $config): bool
+    {
+        return !empty($config['persistent']) && !in_array($this->sapi ?? PHP_SAPI, ['cli', 'phpdbg'], true);
     }
 }

@@ -64,6 +64,19 @@ cart, orders, admin, reports, import and export. Magento's own integration tests
 
 ## Installation
 
+The module needs the core of [PostGento](https://github.com/Genaker/postgento), where a module can bring the database. The
+adapter of PostgreSQL cannot be in the same shop yet, so take it out first:
+
+```bash
+git clone https://github.com/Genaker/postgento.git shop && cd shop
+composer remove --no-update genaker/postgento-compatibility genaker/postgento-search
+rm -r app/etc/postgento
+composer update "genaker/*"
+git clone https://github.com/Genaker/postgento-oracle.git app/code/Genaker/OracleCompat
+```
+
+Then install the shop:
+
 ```bash
 bin/magento setup:install --db-engine=oracle --db-host=127.0.0.1:1521 --db-name=FREEPDB1 --db-user=magento ...
 ```
@@ -123,6 +136,11 @@ encryption key is missing in the new one. Without `--from` check these two yours
     'type' => 'oracle', 'persistent' => true, 'active' => '1',
 ]]
 ```
+
+With `persistent`, PHP keeps the connection for the next request, which saves about 40 ms each time. The module cleans it
+first: an open transaction, locks and rows in temporary tables do not reach the next request. Commands never keep their
+connection. Oracle needs a process for each kept connection, so its parameter `processes` has to be higher than the number
+of PHP workers.
 
 The user needs `create session, create table, create sequence, create trigger, create view, create procedure`, space in its
 tablespace, and for the locks `grant execute on sys.dbms_lock`. PHP needs the extension `pdo_oci`.

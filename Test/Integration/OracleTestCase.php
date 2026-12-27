@@ -83,7 +83,7 @@ abstract class OracleTestCase extends TestCase
             new Quiet(),
             new SelectFactory(new SelectRenderer($renderers)),
             new DateTime(),
-            new ConnectionFactory(),
+            new ConnectionFactory(new Functions()),
             new ExceptionMapper(),
             new BindCoercer(),
             new DdlCache(new Json()),
@@ -104,7 +104,7 @@ abstract class OracleTestCase extends TestCase
             new MysqlFunctions(),
             new \Genaker\OracleCompat\DB\Dialect\AggregateWithSelect(),
             new \Genaker\OracleCompat\DB\Dialect\LongLists(),
-            new \Genaker\OracleCompat\DB\Connection\TemporaryTables(),
+            new \Genaker\OracleCompat\DB\Connection\TemporaryTables(new Functions()),
             [
                 'host' => getenv('ORACLE_HOST'),
                 'dbname' => getenv('ORACLE_SERVICE'),
