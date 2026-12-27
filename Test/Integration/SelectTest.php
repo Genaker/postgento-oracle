@@ -100,6 +100,22 @@ class SelectTest extends OracleTestCase
         $this->assertSame('2.0000', $this->db->fetchOne($grouped));
     }
 
+    public function testAPriceOfAnotherTableKeepsItsDigits(): void
+    {
+        $this->db->createTable(
+            $this->db->newTable('oc_special')
+                ->addColumn('product_id', 'integer', null, ['nullable' => false, 'primary' => true])
+                ->addColumn('price', 'decimal', '20,6', ['nullable' => false])
+        );
+        $this->db->insert('oc_special', ['product_id' => 2, 'price' => 40]);
+        $select = $this->from()->joinLeft(['special' => 'oc_special'], 'special.product_id = p.id', [
+            'price' => $this->db->getCheckSql('special.price IS NOT NULL', 'special.price', 'p.price'),
+        ])->where('p.id = 2');
+
+        $this->assertSame('40.000000', $this->db->fetchRow($select)['price']);
+        $this->assertSame('40.000000', $this->db->fetchRow($select->order('p.sku'))['price']);
+    }
+
     public function testAnEmptyTextIsNotFoundInATextSearch(): void
     {
         $this->assertSame([], $this->db->fetchAll("SELECT * FROM `oc_product` WHERE (MATCH (name) AGAINST ('' IN BOOLEAN MODE))"));
