@@ -15,7 +15,7 @@ class MysqlFunctions
 
     private const CONDITION = '/[<>=]|\b(?:is|like|in|between|and|or|not|exists)\b/i';
 
-    private const TEXT_SEARCH = '/\bMATCH\s*\(([^()]*)\)\s*AGAINST\s*\(\s*(\'(?:[^\']|\'\')*\')(\s+(?:IN|WITH)\b[^)]*)?\s*\)/i';
+    private const TEXT_SEARCH = '/\bMATCH\s*\(([^()]*)\)\s*AGAINST\s*\(\s*(\'(?:[^\']|\'\')*\'|chr\(0\))(\s+(?:IN|WITH)\b[^)]*)?\s*\)/i';
 
     /** A text, then what MySQL alone writes without the brackets of a function */
     private const REGEXP = '/(\'(?:[^\']|\'\')*\')(*SKIP)(*FAIL)'
@@ -23,6 +23,8 @@ class MysqlFunctions
     private const INDEX_HINT = '/\'(?:[^\']|\'\')*\'(*SKIP)(*FAIL)|\b(?:FORCE|USE|IGNORE)\s+INDEX\s*\([^()]*\)/i';
     /** Oracle has no AS between a table and its short name */
     private const TABLE_AS = '/\'(?:[^\']|\'\')*\'(*SKIP)(*FAIL)|\b((?:FROM|JOIN)\s+[\w."`]+)\s+AS\s+(?=[\w"`])/i';
+    /** DELETE of a part of the rows */
+    private const DELETE_LIMIT = '/^(\s*DELETE\s+FROM\s+[\w."`]+)(?:\s+WHERE\s+((?:(?!\bORDER\s+BY\b).)*?))?\s+LIMIT\s+(\d+)\s*$/is';
     /** The number of FIND_IN_SET as a whole condition */
     private const FOUND_IN_SET = '/\b(?:WHERE|AND|OR|NOT|ON|WHEN|HAVING)\b[\s(]*\bFIND_IN_SET\s*(\((?:[^()\']|\'(?:[^\']|\'\')*\'|(?1))*\))'
         . '(?!\s*(?:[<>=!+*\/-]|IS\b|IN\b|BETWEEN\b))/i';
@@ -34,13 +36,18 @@ class MysqlFunctions
     {
         $sql = (string) preg_replace_callback(
             self::TEXT_SEARCH,
-            fn (array $match): string => $this->search(explode(',', $match[1]), substr($match[2], 1, -1), $match[3] ?? ''),
+            fn (array $match): string => $this->search(explode(',', $match[1]), $match[2] === EmptyText::SQL ? '' : substr($match[2], 1, -1), $match[3] ?? ''),
             $sql
         );
         $sql = (string) preg_replace_callback(
             self::REGEXP,
             static fn (array $match): string => (trim($match['not']) === '' ? '' : 'NOT ')
                 . "REGEXP_LIKE($match[value], $match[pattern], '" . ($match['binary'] === '' ? 'i' : 'c') . "')",
+            $sql
+        );
+        $sql = (string) preg_replace_callback(
+            self::DELETE_LIMIT,
+            static fn (array $match): string => $match[1] . ' WHERE ' . ($match[2] === '' ? '' : "($match[2]) AND ") . "rownum <= $match[3]",
             $sql
         );
         $sql = (string) preg_replace([self::INDEX_HINT, self::TABLE_AS, self::FOUND_IN_SET], ['', '$1 ', '$0 > 0'], $sql);

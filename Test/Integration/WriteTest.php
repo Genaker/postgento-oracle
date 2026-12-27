@@ -202,6 +202,14 @@ class WriteTest extends OracleTestCase
         }
 
         $this->assertSame($files, $this->db->fetchCol($this->from(self::TABLE, 'file')->order('id')));
+
+        $insert = 'INSERT INTO `oc_product` (`id`, `sku`, `file`) VALUES ';
+        $this->db->query($insert . '(:id, :sku, :file)', ['id' => 6, 'sku' => 'file-6', 'file' => '{"entity_id":1}']);
+        $this->db->query($insert . "(7, 'file-7', 'text'), (8, 'file-8', null), (9, 'file-9', '')");
+        $this->assertSame(
+            ['{"entity_id":1}', 'text', null, ''],
+            $this->db->fetchCol($this->from(self::TABLE, 'file')->where('id > 5')->order('id'))
+        );
     }
 
     public function testManyRows(): void

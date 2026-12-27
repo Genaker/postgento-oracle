@@ -46,7 +46,10 @@ class BinaryColumns
             $this->isReading = false;
         }
         $names = explode(',', $match['names'][0]);
-        $binary = array_filter($names, fn (string $name) => $this->columnKinds->of($name, $kinds) === ColumnKinds::BINARY);
+        $binary = array_intersect(
+            array_map(fn (string $name) => $this->columnKinds->of($name, $kinds), $names),
+            [ColumnKinds::BINARY, ColumnKinds::LONG_BINARY]
+        );
         if (!$binary) {
             return $sql;
         }
@@ -57,8 +60,12 @@ class BinaryColumns
                 return (string) preg_replace_callback(
                     "/$value/i",
                     static function (array $item) use ($binary, &$position): string {
-                        return isset($binary[$position++]) && strtolower($item[0]) !== 'null'
-                            ? "utl_raw.cast_to_raw($item[0])" : $item[0];
+                        $kind = $binary[$position++] ?? null;
+                        if ($kind === null || strtolower($item[0]) === 'null') {
+                            return $item[0];
+                        }
+                        $bytes = "utl_raw.cast_to_raw($item[0])";
+                        return $kind === ColumnKinds::LONG_BINARY ? "to_blob($bytes)" : $bytes;
                     },
                     $row[0]
                 );

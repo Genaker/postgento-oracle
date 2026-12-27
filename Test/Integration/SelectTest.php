@@ -68,6 +68,55 @@ class SelectTest extends OracleTestCase
         $this->assertSame('0', $one('COUNT(*)', 'id = 1 AND created_at < UTC_TIMESTAMP() - INTERVAL 1 DAY'));
     }
 
+    public function testAComparisonAsAColumn(): void
+    {
+        $this->db->update(self::TABLE, ['price' => null], ['id = ?' => 3]);
+        $select = $this->from(self::TABLE, ['(id < 2) AS isFirst', 'known' => new \Zend_Db_Expr('(price > 0)')])
+            ->where('id IN (?)', [1, 2, 3])->order('id');
+        $this->assertStringContainsString('CASE WHEN (id < 2) THEN 1', (string) $select);
+        $rows = $this->db->fetchAll($select);
+        $this->assertSame(['1', '0', '0'], array_column($rows, 'isFirst'));
+        $this->assertSame([true, true, false], array_map(static fn (array $row) => $row['known'] !== null, $rows));
+    }
+
+    public function testCalculatedDecimalsKeepTheirDigits(): void
+    {
+        $this->db->update(self::TABLE, ['price' => null], ['id = ?' => 1]);
+        $this->db->update(self::TABLE, ['price' => 2], ['id = ?' => 2]);
+        $value = fn (string $sql, int $id = 1) => $this->db->fetchOne(
+            $this->from(self::TABLE, ['v' => new \Zend_Db_Expr($sql)])->where('id = ?', $id)
+        );
+
+        $this->assertSame('0.0000', $value((string) $this->db->getIfNullSql('p.price', '0')));
+        $this->assertSame('2.0000', $value('IFNULL(price, id)', 2));
+        $this->assertSame('2.0000', $value('SUM(`p`.`price`)', 2));
+        $this->assertSame('5.00000', $value('price * 2.5', 2));
+        $this->assertSame('3.0000', $value("(CASE WHEN name = 'then' THEN NULL WHEN id > 1 THEN price + 1 ELSE 0 END)", 2));
+        $this->assertNull($value('MAX(price)'));
+        $this->assertSame('none', $value("CASE WHEN price > 0 THEN 'some' ELSE 'none' END"));
+        $this->assertSame('1', $value('MAX(id)'));
+        $this->assertSame('1', $value('price / 2', 2));
+        $grouped = $this->from(self::TABLE, ['v' => new \Zend_Db_Expr('MIN(price)'), 'store_id'])->where('id = 2')->group('store_id')->order('v');
+        $this->assertSame('2.0000', $this->db->fetchOne($grouped));
+    }
+
+    public function testAnEmptyTextIsNotFoundInATextSearch(): void
+    {
+        $this->assertSame([], $this->db->fetchAll("SELECT * FROM `oc_product` WHERE (MATCH (name) AGAINST ('' IN BOOLEAN MODE))"));
+        $this->assertSame([], $this->db->fetchAll(
+            $this->from(self::TABLE)->where('MATCH (name) AGAINST (' . $this->db->quote('') . ' IN BOOLEAN MODE)')
+        ));
+    }
+
+    public function testDeleteWithALimit(): void
+    {
+        $delete = 'DELETE FROM `oc_product` WHERE id < 6 LIMIT 3';
+        $this->assertSame(3, $this->db->query($delete)->rowCount());
+        $this->assertSame(2, $this->db->query($delete)->rowCount());
+        $this->assertSame(0, $this->db->query($delete)->rowCount());
+        $this->assertSame(['6'], $this->db->fetchCol($this->from(self::TABLE, ['id'])));
+    }
+
     public function testAggregateWithoutGroups(): void
     {
         $inner = new \Zend_Db_Expr("(CASE WHEN (SELECT COUNT(*) FROM oc_price q WHERE q.product_id = p.id) = 0 THEN 0 ELSE 1 END)");

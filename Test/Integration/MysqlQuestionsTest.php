@@ -29,6 +29,10 @@ class MysqlQuestionsTest extends OracleTestCase
         $this->assertSame($this->db->fetchOne('SELECT CURRENT_USER()'), $triggers[self::TRIGGER]['DEFINER']);
         // The trigger for "on update" is not one of Magento.
         $this->assertCount(1, $triggers);
+
+        $byName = 'SELECT TRIGGER_NAME FROM information_schema.TRIGGERS WHERE TRIGGER_NAME = ?';
+        $this->assertSame(self::TRIGGER, $this->db->fetchOne($byName, [self::TRIGGER]));
+        $this->assertFalse($this->db->fetchOne($byName, ['other']));
     }
 
     public function testATriggerIsRestoredFromItsText(): void

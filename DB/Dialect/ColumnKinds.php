@@ -4,7 +4,7 @@ declare(strict_types=1);
 namespace Genaker\OracleCompat\DB\Dialect;
 
 /**
- * Says what the columns of a query have: numbers, texts, long texts (CLOB) or binary values (RAW)
+ * Says what the columns of a query have: numbers, texts, long texts (CLOB) or binary values (RAW, BLOB)
  */
 class ColumnKinds
 {
@@ -12,6 +12,7 @@ class ColumnKinds
     public const TEXT = 'text';
     public const LONG_TEXT = 'long text';
     public const BINARY = 'binary';
+    public const LONG_BINARY = 'long binary';
 
     private const KINDS = [
         self::NUMBER => [
@@ -21,6 +22,7 @@ class ColumnKinds
         self::TEXT => ['varchar', 'char', 'text'],
         self::LONG_TEXT => ['mediumtext', 'longtext', 'json'],
         self::BINARY => ['varbinary', 'binary'],
+        self::LONG_BINARY => ['blob', 'mediumblob', 'longblob', 'tinyblob'],
     ];
 
     private const TABLES = '/\b(?:FROM|JOIN|INTO|UPDATE)\s+["`]?(\w+)["`]?(?:\s+(?:AS\s+)?["`]?(\w+)["`]?)?/i';

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Genaker\OracleCompat\DB;
 
+use Genaker\OracleCompat\DB\Dialect\DecimalScale;
 use Genaker\OracleCompat\DB\Dialect\DistinctOrder;
 use Genaker\OracleCompat\DB\Dialect\GroupedColumns;
 use Magento\Framework\DB\Select;
@@ -15,6 +16,9 @@ class OracleSelect extends Select
     /** Something in brackets, a function around everything, or CASE */
     private const EXPRESSION = '/^\s*(?:\w*\s*(\((?:[^()\']|\'(?:[^\']|\'\')*\'|(?1))*\))|case\s.*\send)(?:\s+(?:asc|desc))?\s*$/is';
 
+    /** Two simple values in brackets with a sign of comparison between them */
+    private const COMPARISON = '/^\s*\(\s*[\w."`]+\s*(?:[<>]=?|<>|!=|=)\s*(?:[\w."`]+|\'(?:[^\']|\'\')*\')\s*\)\s*$/';
+
     /**
      * @inheritDoc
      */
@@ -25,7 +29,7 @@ class OracleSelect extends Select
         $isForUpdate = (bool) $this->getPart(self::FOR_UPDATE);
         $groupedColumns = new GroupedColumns();
         $isGrouped = $groupedColumns->isGrouped($this);
-        $columns = $this->columnsWithoutRepeated();
+        $columns = $this->columnsWithDigits($this->columnsWithoutRepeated());
         $order = $isGrouped ? null : $this->clearOrder();
         if (!$count && !$offset && !$isForUpdate && !$isGrouped && $order === null && $columns === null
             && !($this->getPart(self::DISTINCT) && $this->getPart(self::ORDER))
@@ -75,6 +79,21 @@ class OracleSelect extends Select
     }
 
     /**
+     * A comparison as a column: MySQL gives 1 or 0, some drivers of Oracle cannot read its TRUE and FALSE
+     *
+     * @inheritDoc
+     */
+    protected function _tableCols($correlationName, $cols, $afterCorrelationName = null)
+    {
+        parent::_tableCols($correlationName, $cols, $afterCorrelationName);
+        foreach ($this->_parts[self::COLUMNS] as &$column) {
+            if ($column[1] instanceof \Zend_Db_Expr && preg_match(self::COMPARISON, (string) $column[1])) {
+                $column[1] = new \Zend_Db_Expr("CASE WHEN $column[1] THEN 1 WHEN NOT $column[1] THEN 0 END");
+            }
+        }
+    }
+
+    /**
      * Replace the columns
      */
     public function setColumnParts(array $columns): void
@@ -121,6 +140,50 @@ class OracleSelect extends Select
             }
         }
         return $isChanged ? array_values($columns) : null;
+    }
+
+    /**
+     * Give the calculated decimal values the digits after the point that MySQL gives
+     */
+    private function columnsWithDigits(?array $changed): ?array
+    {
+        if ($this->getPart(self::DISTINCT)) {
+            return $changed;
+        }
+        $columns = $changed ?? $this->getPart(self::COLUMNS);
+        $decimalScale = new DecimalScale();
+        foreach ($columns as $key => [, $column, $alias]) {
+            $sql = $column instanceof \Zend_Db_Expr && $alias !== null
+                ? $decimalScale->cast((string) $column, $this->digitsOf(...)) : null;
+            if ($sql !== null) {
+                $columns[$key][1] = new \Zend_Db_Expr($sql);
+                $changed = $columns;
+            }
+        }
+        return $changed === null ? null : $columns;
+    }
+
+    /**
+     * Get the digits after the point of a column, null if it is not a number or not known
+     */
+    private function digitsOf(string $name): ?int
+    {
+        $parts = array_map(static fn (string $part) => trim($part, " \"`\n"), explode('.', $name));
+        $column = strtolower((string) array_pop($parts));
+        foreach ($this->getPart(self::FROM) as $alias => $from) {
+            if (!is_string($from['tableName']) || ($parts && strcasecmp($parts[0], (string) $alias) !== 0)) {
+                continue;
+            }
+            $found = $this->getConnection()->describeTable($from['tableName'])[$column] ?? null;
+            if ($found !== null) {
+                return match (true) {
+                    $found['DATA_TYPE'] === 'decimal' => (int) $found['SCALE'],
+                    str_ends_with($found['DATA_TYPE'], 'int') => 0,
+                    default => null,
+                };
+            }
+        }
+        return null;
     }
 
     /**

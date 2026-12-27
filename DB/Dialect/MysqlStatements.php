@@ -25,6 +25,12 @@ class MysqlStatements
         from user_triggers t where t.trigger_name not like 'TRG_ON_UPDATE_%'
         SQL;
 
+    /** The table of MySQL with all triggers */
+    private const LIST_OF_TRIGGERS = 'select lower(trigger_name) TRIGGER_NAME, statements ACTION_STATEMENT, moment ACTION_TIMING,'
+        . ' triggering_event EVENT_MANIPULATION, table_name EVENT_OBJECT_TABLE,'
+        . " lower(sys_context('USERENV', 'SESSION_USER')) TRIGGER_SCHEMA, lower(sys_context('USERENV', 'SESSION_USER')) EVENT_OBJECT_SCHEMA,"
+        . " sys_context('USERENV', 'SESSION_USER') DEFINER from (" . self::TRIGGERS . ')';
+
     /**
      * Translate a statement. Any other one is given back as it is.
      */
@@ -54,8 +60,7 @@ class MysqlStatements
                 . " || table_name || ' FOR EACH ROW BEGIN ' || statements || ' END' \"SQL Original Statement\""
                 . ' from (' . self::TRIGGERS . ") where trigger_name = '" . strtoupper($match[1]) . "'",
             (bool) preg_match('/\binformation_schema"?\."?TRIGGERS\b/i', $sql)
-                => 'select lower(trigger_name) "TRIGGER_NAME", statements "ACTION_STATEMENT",'
-                . ' table_name "EVENT_OBJECT_TABLE", sys_context(\'USERENV\', \'SESSION_USER\') "DEFINER" from (' . self::TRIGGERS . ')',
+                => $this->fromTriggers($sql),
             (bool) preg_match('/^SHOW\s+FULL\s+COLUMNS\s+FROM\s+[`"]?(\w+)/i', $sql, $match)
                 => 'select lower(column_name) "Field", lower(data_type) "Type",'
                 . " case when data_type in ('VARCHAR2', 'CLOB') then 'utf8mb4_general_ci' end \"Collation\" from user_tab_cols"
@@ -70,5 +75,22 @@ class MysqlStatements
                 => 'select null "Variable_name", null "Value" from dual where 1 = 0',
             default => $sql,
         };
+    }
+
+    /**
+     * Read the list of triggers instead of the table of MySQL. A user of Oracle is the schema, so its name needs no check.
+     */
+    private function fromTriggers(string $sql): string
+    {
+        $sql = (string) preg_replace(
+            '/(?:[\w`"]+\.)?[`"]?(?:TRIGGER|EVENT_OBJECT)_SCHEMA[`"]?\s*=\s*(\'(?:[^\']|\'\')*\'|\?|:\w+)/i',
+            '$1 IS NOT NULL',
+            $sql
+        );
+        return (string) preg_replace_callback(
+            '/[`"]?information_schema[`"]?\.[`"]?TRIGGERS[`"]?(\s+AS\b|(?=\s+[`"]))?/i',
+            static fn (array $match): string => '(' . self::LIST_OF_TRIGGERS . ')' . (isset($match[1]) ? '' : ' TRIGGERS'),
+            $sql
+        );
     }
 }

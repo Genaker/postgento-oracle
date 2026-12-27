@@ -24,3 +24,20 @@
              $this->_db = new $databaseClass(
                  $host,
                  $user,
+--- /dev/null
++++ b/dev/tests/integration/framework/Magento/TestFramework/ApplicationStateComparator/_files/state-skip-list-oracle.php
+@@ -0,0 +1,14 @@
++<?php
++/**
++ * Parts of the Oracle connection. They live as long as the connection itself, like the MySQL adapter in
++ * state-skip-list.php.
++ */
++declare(strict_types=1);
++
++return [
++    '*' => [
++        Genaker\OracleCompat\DB\Adapter\Pdo\Oracle\Interceptor::class => null,
++        Genaker\OracleCompat\DB\Connection\DdlCache::class => null,
++        Genaker\OracleCompat\Test\Integration\Framework\TransactionalAdapter\Interceptor::class => null,
++    ],
++];
