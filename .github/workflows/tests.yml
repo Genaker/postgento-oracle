@@ -103,7 +103,7 @@ jobs:
           php "$MODULE/.github/oracle/install-config.php" "$PWD/dev/tests/integration/etc/install-config-mysql.php"
           cd dev/tests/integration
           if [ "$PART" = 1 ]; then # our own tests that need a whole shop
-            sed -i "s#</testsuite>#<directory suffix=\"Test.php\">$MODULE/Test/Magento</directory></testsuite>#" phpunit-postgres.xml
+            sed -i "s#</testsuite>#<directory suffix=\"Test.php\">../../../$MODULE/Test/Magento</directory></testsuite>#" phpunit-postgres.xml
             grep -c "Test/Magento" phpunit-postgres.xml
           fi
           # The summary decides whether the run passed: it knows the tests that fail for a known reason
