@@ -12,7 +12,7 @@ namespace Genaker\OracleCompat\DB\Dialect;
 class RowsSql
 {
     /** The driver takes at most 32767 bytes in one parameter */
-    private const PIECE = 30000;
+    public const PIECE = 30000;
     private const LONG_TEXT = ['mediumtext', 'longtext', 'json'];
     private const BINARY = ['blob', 'mediumblob', 'longblob', 'tinyblob', 'varbinary', 'binary'];
 
@@ -34,13 +34,17 @@ class RowsSql
             }
             $values[] = $line;
         }
-        return $isPlain ? $this->fromJson($describe, $columns, $values) : $this->fromDual($describe, $columns, $values);
+        return $isPlain
+            ? $this->fromJson($describe, $columns, json_encode($values, JSON_THROW_ON_ERROR))
+            : $this->fromDual($describe, $columns, $values);
     }
 
     /**
-     * Read the rows from JSON
+     * Read the rows from JSON, where each row is a list of values from toText()
+     *
+     * @return array{string, string[]} SQL and its parameters
      */
-    private function fromJson(array $describe, array $columns, array $rows): array
+    public function fromJson(array $describe, array $columns, string $json): array
     {
         $parts = $selected = [];
         foreach ($columns as $position => $column) {
@@ -54,10 +58,10 @@ class RowsSql
             );
             $selected[] = $this->value($describe[$column] ?? null, $name) . ' ' . $name;
         }
-        $pieces = str_split(json_encode($rows, JSON_THROW_ON_ERROR), self::PIECE);
-        $json = count($pieces) === 1 ? '?' : implode(' || ', array_fill(0, count($pieces), 'to_clob(?)'));
+        $pieces = str_split($json, self::PIECE);
+        $sent = count($pieces) === 1 ? '?' : implode(' || ', array_fill(0, count($pieces), 'to_clob(?)'));
         return [
-            sprintf("select %s from json_table(%s, '$[*]' columns (%s))", implode(', ', $selected), $json, implode(', ', $parts)),
+            sprintf("select %s from json_table(%s, '$[*]' columns (%s))", implode(', ', $selected), $sent, implode(', ', $parts)),
             $pieces,
         ];
     }

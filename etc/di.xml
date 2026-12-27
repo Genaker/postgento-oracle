@@ -41,4 +41,11 @@
         <plugin name="oracle_compat_trailing_spaces_in_address"
                 type="Genaker\OracleCompat\Compat\UrlRewrite\IgnoreTrailingSpacesInAddress"/>
     </type>
+    <type name="Magento\Framework\Console\CommandListInterface">
+        <arguments>
+            <argument name="commands" xsi:type="array">
+                <item name="oracle_migrate" xsi:type="object">Genaker\OracleCompat\Console\Command\MigrateCommand\Proxy</item>
+            </argument>
+        </arguments>
+    </type>
 </config>

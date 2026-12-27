@@ -12,6 +12,7 @@ cart, orders, admin, reports, import and export. Magento's own integration tests
 | Empty text and `NULL` | done |
 | `setup:install`, `setup:upgrade` (declarative schema) | done, no differences to `db_schema.xml` in 360 tables |
 | Indexers, catalog, cart, orders, admin | done with 2,046 products of the sample data |
+| Moving a MySQL store, `oracle:migrate` | done, see [below](#move-a-mysql-store-to-oracle) |
 | Magento's integration tests | in progress, they run on GitHub Actions |
 
 ## How it works
@@ -46,6 +47,7 @@ cart, orders, admin, reports, import and export. Magento's own integration tests
 - Full text indexes are not created: the search of the admin grids reads all rows with `LIKE`. The catalog search stays in
   OpenSearch.
 - A text over 32,767 bytes cannot be in `GROUP BY`.
+- Magento's `insert()` cannot write a binary value over 16,000 bytes yet. `oracle:migrate` can.
 - Numbers of new rows can have gaps: a row that brings its own id takes a number of the sequence too. The
   numbers of orders, invoices, shipments and credit memos are not kept in memory, so a crash of the database does not skip any.
 - This module and the one for Postgres cannot be in the same shop yet.
@@ -66,6 +68,48 @@ bin/magento setup:install --db-engine=oracle --db-host=127.0.0.1:1521 --db-name=
 
 The admin shows the name and the version of the database at the bottom of every page, under the
 version of Magento.
+
+## Move a MySQL store to Oracle
+
+Install a new store of the same version on Oracle (see above), with `crypt/key` of the old store in its
+`app/etc/env.php`. Then close the old store, so no order arrives during the copy:
+
+```bash
+# in the old store
+bin/magento maintenance:enable
+bin/magento cron:remove
+
+# in the new store
+export MYSQL_PWD='...'
+bin/magento oracle:migrate --host=old-server:3306 --dbname=magento --user=magento --dry-run
+bin/magento oracle:migrate --host=old-server:3306 --dbname=magento --user=magento
+bin/magento setup:upgrade
+bin/magento indexer:reindex
+bin/magento cache:flush
+```
+
+`--dry-run` only checks both stores and shows what will be copied. Add `--prefix=...` if the old tables have a prefix. A
+user with the `SELECT` right is enough, the old database is only read. PHP of the new store needs `pdo_mysql` too.
+
+When both stores are on the same server, `--from=/path/to/old/magento` replaces these options. The command then reads the
+database settings from `app/etc/env.php` there, and does not start if the old store is not in maintenance mode or its
+encryption key is missing in the new one. Without `--from` check these two yourself.
+
+- **All data of the new database is replaced**, including settings and admin users. Only the address and index prefix of
+  the search engine stay.
+- **After an error the new store is not complete.** Oracle saves every change of a structure at once, so the copy cannot be
+  undone as a whole. Solve the problem and run the same command again: it starts from the beginning and also switches on
+  the indexes, links and triggers that the first one left off.
+- Tables and columns of third-party modules are created and copied too. If one of them cannot be moved, it is reported and
+  the rest continues. An error in a table of Magento itself stops the copy.
+- After each table the number of rows and a total of every column are compared with MySQL.
+- If orders, carts or customers were saved in the old store during the copy, the command ends with an error.
+- Index tables, cache, sessions and the cron schedule are not copied, because Magento fills them again.
+- Rows whose parent row is gone are copied. Their foreign key then checks only new rows, and it is reported.
+- Zero dates (`0000-00-00`) become `NULL`, or 1970-01-01 when the column is required.
+- A text over 32,767 bytes in a column of the type `text` stops the copy, see [Limits](#limits).
+- Copy `pub/media` yourself, and check the addresses of the site and of other services in the settings.
+- `--skip="report_*,..."` leaves out tables you do not need.
 
 ## Settings
 
