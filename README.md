@@ -31,6 +31,8 @@ cart, orders, admin, reports, import and export. Magento's own integration tests
 | `IF`, `IFNULL`, `GROUP_CONCAT`, `MATCH ... AGAINST` and others in the text of a query | Translated, but only after Oracle refused the query |
 | A second index on the same columns, full text indexes | Oracle cannot have them: they are written down as an annotation of the table, and Magento sees them |
 | `GET_LOCK()`, `FIND_IN_SET()` | Functions of this module in the database |
+| `DROP DATABASE`, for `setup:uninstall` and a new installation | Everything that belongs to the database user is dropped |
+| The order of rows that a query leaves open | The primary key is added to `ORDER BY`: MySQL returns rows in this order |
 | Long texts in `DISTINCT`, `ORDER BY` and conditions | Compared by their first letters, returned in full |
 | Types that Oracle does not have | The original type is kept as an annotation of the column |
 
@@ -79,4 +81,5 @@ MAGENTO_ROOT=/path/to/magento vendor/bin/phpunit -c phpunit.xml.dist
 ```
 
 Tests in `Test/Integration` need a real Oracle, see `ORACLE_*` in `phpunit.xml.dist`; they use only tables `oc_*`.
+One test empties the database, and it is skipped if there are other tables. Give the tests a user of their own anyway.
 What was checked before the work began is in [CHECK.md](CHECK.md).

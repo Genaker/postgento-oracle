@@ -12,6 +12,9 @@ class TableTest extends OracleTestCase
 {
     public function testTheDatabaseIsLeftEmptyBeforeANewInstallation(): void
     {
+        if ($this->db->getTables()) {
+            $this->markTestSkipped('The test empties the database, and this one has tables of somebody else.');
+        }
         $this->createProducts();
         $this->db->query('create view oc_view as select id from oc_product');
         $temporary = $this->db->createTableByDdl(self::TABLE, 'oc_temporary');
