@@ -337,4 +337,21 @@ class TableTest extends OracleTestCase
         $time = $this->db->fetchOne($this->from(self::TABLE, 'updated_at'));
         $this->assertEqualsWithDelta(time(), strtotime($time . ' UTC'), 120);
     }
+
+    public function testNumbersOfDocumentsAreNotKeptInMemory(): void
+    {
+        foreach (['oc_sequence_invoice_1' => '0', self::TABLE => '20'] as $table => $cached) {
+            $this->db->dropTable($table);
+            $this->db->createTable($this->db->newTable($table)->addColumn('sequence_value', Table::TYPE_INTEGER, null, [
+                'identity' => true, 'unsigned' => true, 'nullable' => false, 'primary' => true,
+            ]));
+            $this->assertSame($cached, (string) $this->db->fetchOne(
+                'select cache_size from user_sequences where sequence_name like :of_name',
+                ['of_name' => 'SEQ_' . strtoupper($table) . '%']
+            ));
+            $this->db->insert($table, []);
+            $this->assertSame('1', (string) $this->db->lastInsertId($table));
+            $this->db->dropTable($table);
+        }
+    }
 }

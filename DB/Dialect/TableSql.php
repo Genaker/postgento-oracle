@@ -15,6 +15,11 @@ class TableSql
     public const IMPLICIT = 'implicit';
     /** The beginning of annotations of a table with indexes that it does not really have */
     public const DECLARED = 'INDEX:';
+    /**
+     * Tables that number orders, invoices, shipments and credit memos. Oracle keeps the next 20 numbers of a sequence in
+     * memory and loses them when the database stops suddenly, and accounting does not like missing invoices.
+     */
+    private const DOCUMENT_NUMBERS = '/(?:^|_)sequence_[a-z_]+_\d+$/i';
 
     public function __construct(private readonly ColumnType $types)
     {
@@ -70,7 +75,8 @@ class TableSql
             $sequence = null;
             if ($column['IDENTITY']) {
                 $sequence = Name::unique('SEQ_' . $name);
-                $before[] = 'create sequence ' . Name::quote($sequence) . ($start > 1 ? ' start with ' . $start : '');
+                $before[] = 'create sequence ' . Name::quote($sequence) . ($start > 1 ? ' start with ' . $start : '')
+                    . (preg_match(self::DOCUMENT_NUMBERS, $name) ? ' nocache' : '');
             }
             if ($column['PRIMARY']) {
                 $primary[(int) $column['PRIMARY_POSITION']][] = $column['COLUMN_NAME'];

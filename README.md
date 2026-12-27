@@ -46,7 +46,8 @@ cart, orders, admin, reports, import and export. Magento's own integration tests
 - Full text indexes are not created: the search of the admin grids reads all rows with `LIKE`. The catalog search stays in
   OpenSearch.
 - A text over 32,767 bytes cannot be in `GROUP BY`.
-- Numbers of new rows can have gaps: a row that brings its own id takes a number of the sequence too.
+- Numbers of new rows can have gaps: a row that brings its own id takes a number of the sequence too. The
+  numbers of orders, invoices, shipments and credit memos are not kept in memory, so a crash of the database does not skip any.
 - This module and the one for Postgres cannot be in the same shop yet.
 - Reports that read the tables directly see an empty text as `chr(0)`.
 - Magento writes many values into the SQL itself, and Oracle would prepare such a query again for each value. The module
