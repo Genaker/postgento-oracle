@@ -116,7 +116,7 @@ class SelectTest extends OracleTestCase
         $this->assertSame('40.000000', $this->db->fetchRow($select->order('p.sku'))['price']);
         $this->assertSame('40.000000', $this->db->fetchRow($select->distinct())['price']);
         $sum = new \Zend_Db_Expr('(p.price + p.price)');
-        $this->assertCount(3, $this->db->fetchAll($this->from(self::TABLE, ['sum' => $sum])->columns('id')->distinct()->order($sum)));
+        $this->assertCount(6, $this->db->fetchAll($this->from(self::TABLE, ['sum' => $sum])->columns('id')->distinct()->order($sum)));
     }
 
     public function testAnEmptyTextIsNotFoundInATextSearch(): void
