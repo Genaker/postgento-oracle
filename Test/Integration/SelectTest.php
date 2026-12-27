@@ -810,4 +810,42 @@ class SelectTest extends OracleTestCase
         $select = $this->from(self::TABLE, ['id' => 'store_id', 'sku'])->order('id DESC');
         $this->assertStringContainsString('"p"."id" ASC', $select->assembleForResult());
     }
+
+    /**
+     * MySQL puts empty values first, and last with DESC. Oracle does it the other way round.
+     */
+    public function testEmptyValuesAreSortedAsInMysql(): void
+    {
+        $this->db->update(self::TABLE, ['store_id' => 0]);
+        $this->db->update(self::TABLE, ['name' => null], 'id IN (2, 5)');
+        $this->db->update(self::TABLE, ['name' => 'a'], 'id IN (1, 3, 4, 6)');
+        $this->db->update(self::TABLE, ['name' => 'b'], 'id = 6');
+        $orders = [
+            [['p.name', 'p.id'], ['2', '5', '1', '3', '4', '6']],
+            [['name DESC', 'id'], ['6', '1', '3', '4', '2', '5']],
+            [[new \Zend_Db_Expr('p.name DESC'), 'id DESC'], ['6', '4', '3', '1', '5', '2']],
+            [[new \Zend_Db_Expr('UPPER(p.name)'), 'id'], ['2', '5', '1', '3', '4', '6']],
+            [[new \Zend_Db_Expr("CONCAT(p.name, ',') desc"), 'id'], ['6', '1', '3', '4', '2', '5']],
+            [[new \Zend_Db_Expr('p.store_id, p.id DESC')], ['6', '5', '4', '3', '2', '1']],
+        ];
+        foreach ($orders as [$order, $expected]) {
+            $this->assertSame($expected, $this->db->fetchCol($this->from(self::TABLE, ['id', 'name'])->order($order)));
+            $this->assertSame(
+                array_slice($expected, 1, 3),
+                $this->db->fetchCol($this->from(self::TABLE, ['id', 'name'])->order($order)->limit(3, 1))
+            );
+        }
+        $this->assertSame([null, 'a', 'b'], $this->db->fetchCol($this->from(self::TABLE, 'name')->distinct()->order('name')));
+        $byGroup = $this->from(self::TABLE, ['name', 'c' => 'COUNT(*)'])->group('name');
+        $this->assertSame([null, 'a', 'b'], $this->db->fetchCol($byGroup->order('name')));
+
+        // A row that a join does not find has no values, also in a column that is never empty
+        $this->db->insert(self::PRICE, ['product_id' => 3, 'group_id' => 1, 'value' => 5, 'note' => 'n']);
+        $joined = $this->from(self::TABLE, 'id')->joinLeft(['x' => self::PRICE], 'x.product_id = p.id', [])
+            ->order(['x.note DESC', 'p.id']);
+        $this->assertSame(['3', '1', '2', '4', '5', '6'], $this->db->fetchCol($joined));
+
+        // The key and other columns that are never empty can be read from an index in their order
+        $this->assertStringNotContainsString('NULLS', $this->from(self::TABLE)->order(['p.sku', 'p.id'])->assembleForResult());
+    }
 }

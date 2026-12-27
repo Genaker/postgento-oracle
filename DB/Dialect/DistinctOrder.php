@@ -55,7 +55,7 @@ class DistinctOrder
                 $name = 'MIN(' . $adapter->quoteIdentifier([self::SORT . $position]) . ')';
                 $isChanged = true;
             }
-            $outer[] = $name . ' ' . ($direction ?? Select::SQL_ASC);
+            $outer[] = $name . ' ' . EmptyFirst::direction($direction);
         }
         if (!$isChanged) {
             return null;

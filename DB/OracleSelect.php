@@ -5,6 +5,7 @@ namespace Genaker\OracleCompat\DB;
 
 use Genaker\OracleCompat\DB\Dialect\DecimalScale;
 use Genaker\OracleCompat\DB\Dialect\DistinctOrder;
+use Genaker\OracleCompat\DB\Dialect\EmptyFirst;
 use Genaker\OracleCompat\DB\Dialect\GroupedColumns;
 use Genaker\OracleCompat\DB\Dialect\RowOrder;
 use Magento\Framework\DB\Select;
@@ -36,7 +37,7 @@ class OracleSelect extends Select
             && $this->orderByPosition() === null
             && !($this->getPart(self::DISTINCT) && $this->getPart(self::ORDER))
         ) {
-            return parent::assemble();
+            return $this->assembleAsIs();
         }
         $copy = clone $this;
         $copy->reset(self::LIMIT_COUNT)->reset(self::LIMIT_OFFSET);
@@ -306,10 +307,16 @@ class OracleSelect extends Select
     }
 
     /**
-     * Build the SQL without changes
+     * Build the SQL without changes, only with the empty values where MySQL puts them
      */
     public function assembleAsIs(): string
     {
-        return (string) parent::assemble();
+        $order = $this->_parts[self::ORDER];
+        $this->_parts[self::ORDER] = (new EmptyFirst())->order($this) ?? $order;
+        try {
+            return (string) parent::assemble();
+        } finally {
+            $this->_parts[self::ORDER] = $order;
+        }
     }
 }
