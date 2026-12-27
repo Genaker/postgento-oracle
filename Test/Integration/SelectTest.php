@@ -108,12 +108,15 @@ class SelectTest extends OracleTestCase
                 ->addColumn('price', 'decimal', '20,6', ['nullable' => false])
         );
         $this->db->insert('oc_special', ['product_id' => 2, 'price' => 40]);
-        $select = $this->from()->joinLeft(['special' => 'oc_special'], 'special.product_id = p.id', [
+        $select = $this->from(self::TABLE, ['id', 'sku', 'price'])->joinLeft(['special' => 'oc_special'], 'special.product_id = p.id', [
             'price' => $this->db->getCheckSql('special.price IS NOT NULL', 'special.price', 'p.price'),
         ])->where('p.id = 2');
 
         $this->assertSame('40.000000', $this->db->fetchRow($select)['price']);
         $this->assertSame('40.000000', $this->db->fetchRow($select->order('p.sku'))['price']);
+        $this->assertSame('40.000000', $this->db->fetchRow($select->distinct())['price']);
+        $sum = new \Zend_Db_Expr('(p.price + p.price)');
+        $this->assertCount(3, $this->db->fetchAll($this->from(self::TABLE, ['sum' => $sum])->columns('id')->distinct()->order($sum)));
     }
 
     public function testAnEmptyTextIsNotFoundInATextSearch(): void

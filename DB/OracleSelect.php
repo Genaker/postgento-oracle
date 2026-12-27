@@ -164,13 +164,15 @@ class OracleSelect extends Select
      */
     private function columnsWithDigits(?array $changed): ?array
     {
-        if ($this->getPart(self::DISTINCT)) {
-            return $changed;
-        }
+        // With DISTINCT Oracle sorts only by what is selected, so an expression of ORDER BY stays the same in both places
+        $sorted = $this->getPart(self::DISTINCT) ? array_map(
+            static fn ($item) => preg_replace('/\s+(?:asc|desc)\s*$/i', '', (string) (is_array($item) ? $item[0] : $item)),
+            $this->getPart(self::ORDER) ?: []
+        ) : [];
         $columns = $changed ?? $this->getPart(self::COLUMNS);
         $decimalScale = new DecimalScale();
         foreach ($columns as $key => [, $column, $alias]) {
-            $sql = $column instanceof \Zend_Db_Expr && $alias !== null
+            $sql = $column instanceof \Zend_Db_Expr && $alias !== null && !in_array((string) $column, $sorted, true)
                 ? $decimalScale->cast((string) $column, $this->digitsOf(...)) : null;
             if ($sql !== null) {
                 $columns[$key][1] = new \Zend_Db_Expr($sql);
