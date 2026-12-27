@@ -11,3 +11,7 @@ Magento\Catalog\Controller\Adminhtml\Product\Action\Attribute\SaveTest::testSave
 
 # The query has no ORDER BY, and the test expects the order of the index that MySQL happens to read
 Magento\MediaGallerySynchronizationMetadata\Model\SynchronizeFilesTest::testExecute with data set #1
+
+# The test expects that the next store gets the number 2. Oracle takes a number of the sequence also for a row that brings
+# its own id, so some numbers are left out
+Magento\Sitemap\Block\RobotsTest::testToHtml

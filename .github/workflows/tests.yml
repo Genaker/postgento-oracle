@@ -56,6 +56,20 @@ jobs:
           tools: composer:v2
           coverage: none
 
+      # The download of the driver fails now and then
+      - id: driver
+        run: |
+          php -r 'exit(in_array("oci", PDO::getAvailableDrivers(), true) ? 0 : 1);' || echo "missing=1" >> "$GITHUB_OUTPUT"
+
+      - uses: shivammathur/setup-php@v2
+        if: steps.driver.outputs.missing
+        with:
+          php-version: "8.4"
+          extensions: pdo_oci, pdo_mysql, intl, gd, soap, xsl, zip, bcmath, sockets, sodium, ftp
+          ini-values: memory_limit=-1, sendmail_path=${{ github.workspace }}/.github/postgres/sendmail.sh -t
+          tools: composer:v2
+          coverage: none
+
       - name: Check the driver
         run: |
           php -r 'exit(in_array("oci", PDO::getAvailableDrivers(), true) ? 0 : 1);'

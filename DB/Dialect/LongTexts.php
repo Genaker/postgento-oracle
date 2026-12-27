@@ -62,6 +62,7 @@ class LongTexts
             } elseif (in_array($word, self::CLAUSES, true)) {
                 $clauses[count($clauses) - 1] = $word === 'distinct' ? 'select' : $word;
             } elseif ($token[0] !== "'" && $before !== 'as' && $after !== '('
+                && ($sql[$offset - 1] ?? '') !== ':' // a parameter can have the name of a column
                 && $this->columnKinds->of($token, $kinds) === ColumnKinds::LONG_TEXT
                 && !preg_match('/\b(?:to_char|dbms_lob\.substr)\($/', substr($sql, max(0, $offset - 20), min(20, $offset)))
             ) {

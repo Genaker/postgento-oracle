@@ -33,6 +33,7 @@ class OracleSelect extends Select
         $columns = $this->columnsWithDigits($this->columnsWithoutRepeated());
         $order = $isGrouped ? null : $this->clearOrder();
         if (!$count && !$offset && !$isForUpdate && !$isGrouped && $order === null && $columns === null
+            && $this->orderByPosition() === null
             && !($this->getPart(self::DISTINCT) && $this->getPart(self::ORDER))
         ) {
             return parent::assemble();
@@ -49,6 +50,7 @@ class OracleSelect extends Select
         if ($order !== null) {
             $copy->setOrderParts($order);
         }
+        $copy->setOrderParts($copy->orderByPosition() ?? $copy->getPart(self::ORDER));
         return ((new DistinctOrder())->assemble($copy) ?? $copy->assembleAsIs())
             . ($offset ? " OFFSET $offset ROWS" : '')
             . ($count ? " FETCH NEXT $count ROWS ONLY" : '')
@@ -135,28 +137,71 @@ class OracleSelect extends Select
     }
 
     /**
-     * Two columns of the result have the name that sorts it. PHP gets only the last one, so the first is left out.
+     * Two columns of the result have the name that sorts it: with "*" their places are not known, and PHP gets only the
+     * last one, so the first is left out.
      */
     private function columnsWithoutRepeated(): ?array
     {
-        $last = [];
-        $columns = $this->getPart(self::COLUMNS);
-        foreach ($columns as $key => [, $column, $alias]) {
-            $name = $alias ?? $column;
-            if (is_string($name) && $name !== self::SQL_WILDCARD) {
-                $last[$name][] = $key;
-            }
+        if ($this->hasKnownPlaces()) {
+            return null;
         }
+        $columns = $this->getPart(self::COLUMNS);
         $isChanged = false;
-        foreach ($this->getPart(self::ORDER) ?: [] as $item) {
-            $name = preg_match('/^\s*(?:["`]?\w+["`]?\s*\.\s*)?["`]?(\w+)["`]?(?:\s+(?:asc|desc))?\s*$/i', (string) (is_array($item) ? $item[0] : $item), $match)
-                ? $match[1] : '';
-            foreach (array_slice($last[$name] ?? [], 0, -1) as $key) {
+        foreach ($this->repeatedInOrder() as $keys) {
+            foreach (array_slice($keys, 0, -1) as $key) {
                 unset($columns[$key]);
                 $isChanged = true;
             }
         }
         return $isChanged ? array_values($columns) : null;
+    }
+
+    /**
+     * Two columns of the result have the name that sorts it: the last one is taken by its place
+     */
+    private function orderByPosition(): ?array
+    {
+        $order = $this->getPart(self::ORDER) ?: [];
+        $repeated = $this->hasKnownPlaces() ? $this->repeatedInOrder() : [];
+        foreach ($repeated as $key => $columns) {
+            $direction = is_array($order[$key]) ? $order[$key][1]
+                : (preg_match('/\sdesc\s*$/i', (string) $order[$key]) ? self::SQL_DESC : self::SQL_ASC);
+            $order[$key] = [new \Zend_Db_Expr((string) (end($columns) + 1)), $direction];
+        }
+        return $repeated ? $order : null;
+    }
+
+    private function hasKnownPlaces(): bool
+    {
+        return !$this->getPart(self::DISTINCT)
+            && !in_array(self::SQL_WILDCARD, array_column($this->getPart(self::COLUMNS), 1), true);
+    }
+
+    /**
+     * Get the places of the columns with one name, for each part of ORDER BY that has such a name
+     *
+     * @return array<int, int[]>
+     */
+    private function repeatedInOrder(): array
+    {
+        $places = $result = [];
+        foreach (array_values($this->getPart(self::COLUMNS)) as $key => [, $column, $alias]) {
+            $name = $alias ?? $column;
+            if (is_string($name) && $name !== self::SQL_WILDCARD) {
+                $places[strtolower($name)][] = $key;
+            }
+        }
+        foreach ($this->getPart(self::ORDER) ?: [] as $key => $item) {
+            $isName = preg_match(
+                '/^\s*(?:["`]?\w+["`]?\s*\.\s*)?["`]?([a-z_]\w*)["`]?(?:\s+(?:asc|desc))?\s*$/i',
+                (string) (is_array($item) ? $item[0] : $item),
+                $match
+            );
+            if ($isName && count($places[strtolower($match[1])] ?? []) > 1) {
+                $result[$key] = $places[strtolower($match[1])];
+            }
+        }
+        return $result;
     }
 
     /**

@@ -681,6 +681,31 @@ class SelectTest extends OracleTestCase
         sort($sorted);
         $this->assertNotEmpty($stores);
         $this->assertSame($sorted, $stores);
+
+        $this->db->delete(self::PRICE);
+        foreach ([3, 1, 2, 1] as $i => $group) {
+            $this->db->insert(self::PRICE, ['product_id' => $i + 1, 'group_id' => $group, 'value' => 1]);
+        }
+        $select = $this->db->select()->from(['r' => self::PRICE])
+            ->columns(['group_id', 'n' => new \Zend_Db_Expr('COUNT(*)')], 'r')->group('r.group_id');
+        $this->assertSame(['1', '2', '3'], array_column($this->db->fetchAll($select), 'group_id'));
+    }
+
+    public function testAParameterHasTheNameOfALongText(): void
+    {
+        $this->db->update(self::TABLE, ['body' => 'Red'], ['id = ?' => 1]);
+        $select = $this->from(self::TABLE, 'id')->where('p.body = :body')->where('p.id = :id');
+        $this->assertSame('1', $this->db->fetchOne($select, ['body' => 'red', 'id' => 1]));
+    }
+
+    public function testAColumnIsReadTwice(): void
+    {
+        $select = $this->from(self::TABLE, ['id', 'id'])->where('p.id < 3');
+        $this->assertSame(['1' => '1', '2' => '2'], array_map('strval', $this->db->fetchPairs($select)));
+        $select->order('id DESC');
+        $this->assertSame(['2', '1'], array_values($this->db->fetchPairs($select)));
+        $select->reset('order')->order('p.id desc')->limit(1);
+        $this->assertSame(['2'], array_values($this->db->fetchPairs($select)));
     }
 
     public function testLimitInsideOfAnotherQuery(): void
