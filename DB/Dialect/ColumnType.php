@@ -16,6 +16,8 @@ class ColumnType
 
     /** What one text column can hold; longer texts need a CLOB, which cannot be compared, sorted or grouped */
     public const MAX_TEXT = 32767;
+    /** Whole seconds, as in MySQL. CURRENT_TIMESTAMP would be rounded, so half a second could lie in the future. */
+    public const NOW = ' default current_date';
     public const MAX_LENGTH = 8191;
 
     private const NUMBERS = [
@@ -102,7 +104,7 @@ class ColumnType
             $default = (string) $default;
         }
         if (is_string($default) && preg_match('/^(CURRENT_TIMESTAMP|TIMESTAMP_INIT)/i', $default)) {
-            return ' default current_timestamp';
+            return self::NOW;
         }
         if ($default === Table::TIMESTAMP_UPDATE || $default === false || $default === null) {
             return '';
@@ -148,7 +150,7 @@ class ColumnType
         if (strcasecmp($default, EmptyText::SQL) === 0) {
             return '';
         }
-        if (stripos($default, 'current_timestamp') === 0) {
+        if (preg_match('/^current_(?:timestamp|date)/i', $default)) {
             return 'CURRENT_TIMESTAMP';
         }
         return preg_match("/^'(.*)'$/s", $default, $match) ? str_replace("''", "'", $match[1]) : $default;

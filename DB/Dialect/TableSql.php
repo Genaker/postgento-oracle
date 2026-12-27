@@ -135,7 +135,7 @@ class TableSql
     {
         $type = $column['DATA_TYPE'];
         return match (true) {
-            in_array($type, ['timestamp', 'datetime', 'date'], true) => ' default current_timestamp',
+            in_array($type, ['timestamp', 'datetime', 'date'], true) => ColumnType::NOW,
             in_array($type, ['varchar', 'char', 'text', 'mediumtext', 'longtext', 'json'], true)
                 => ' default ' . EmptyText::SQL,
             str_contains($type, 'blob') => ' default empty_blob()',
@@ -253,7 +253,7 @@ class TableSql
     {
         return sprintf(
             'create or replace trigger %s before update on %s for each row begin'
-            . ' if not updating(\'%s\') then :new.%s := current_timestamp; end if; end;',
+            . ' if not updating(\'%s\') then :new.%s := current_date; end if; end;',
             Name::quote(Name::unique('TRG_ON_UPDATE_' . $column)),
             Name::quote($table),
             $column,
