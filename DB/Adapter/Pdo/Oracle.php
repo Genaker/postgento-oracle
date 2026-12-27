@@ -15,6 +15,7 @@ use Genaker\OracleCompat\DB\Dialect\ColumnsAsText;
 use Genaker\OracleCompat\DB\Dialect\AggregateWithSelect;
 use Genaker\OracleCompat\DB\Dialect\ColumnType;
 use Genaker\OracleCompat\DB\Dialect\EmptyText;
+use Genaker\OracleCompat\DB\Dialect\LongLists;
 use Genaker\OracleCompat\DB\Dialect\LongTexts;
 use Genaker\OracleCompat\DB\Dialect\MixedComparison;
 use Genaker\OracleCompat\DB\Dialect\MysqlFunctions;
@@ -102,6 +103,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         private readonly ColumnsAsText $columnsAsText,
         private readonly MysqlFunctions $mysqlFunctions,
         private readonly AggregateWithSelect $aggregateWithSelect,
+        private readonly LongLists $longLists,
         array $config = []
     ) {
         parent::__construct($config);
@@ -147,6 +149,10 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
             $value = $value->format('Y-m-d H:i:s');
         }
         $text = (string) $text;
+        $list = $this->longLists->select($text, $value);
+        if ($list !== null) {
+            return str_replace('?', $list, $text);
+        }
         if (is_int($value) && !str_contains((string) preg_replace("/'(?:[^']|'')*'/", '', $text), '?')) {
             // REPLACE(value, ',?,', ','): the number is a part of a text that has its quotes already
             return str_replace('?', (string) $value, $text);

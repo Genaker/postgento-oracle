@@ -52,6 +52,8 @@ cart, orders, admin, reports, import and export. Magento's own integration tests
 - Magento writes many values into the SQL itself, and Oracle would prepare such a query again for each value. The module
   sets `cursor_sharing=force` for its sessions, so a query is prepared once. A large index query took about 300 ms before
   and takes about 3 ms when it comes again.
+- A list of more than 50 ids in `IN (...)` is sent as one JSON value. Oracle needed 43 seconds to prepare one query of the
+  category index with a long list; now the whole index of a shop with 2,000 products takes 1 to 2 seconds.
 
 ## Installation
 

@@ -720,6 +720,21 @@ class SelectTest extends OracleTestCase
         $this->assertSame('2', $this->db->fetchOne($count));
     }
 
+    public function testLongLists(): void
+    {
+        $ids = range(3, 9000);
+        foreach ([$ids, array_map('strval', $ids)] as $list) {
+            $where = $this->db->quoteInto('p.id IN (?)', $list);
+            $this->assertStringContainsString('json_table', $where);
+            $this->assertSame(['3', '4', '5', '6'], $this->db->fetchCol($this->from(self::TABLE, 'id')->where($where)->order('id')));
+            $select = $this->from(self::TABLE, 'id')->where('(p.id NOT IN (?))', $list)->order('id');
+            $this->assertSame(['1', '2'], $this->db->fetchCol($select));
+        }
+        $this->db->update(self::TABLE, ['name' => '007'], ['id = ?' => 1]);
+        $this->assertSame([], $this->db->fetchCol($this->from(self::TABLE, 'id')->where('p.name IN (?)', array_map('strval', $ids))));
+        $this->assertSame(4, $this->db->delete(self::TABLE, ['id IN (?)' => $ids]));
+    }
+
     public function testReadsAfterTheLastRow(): void
     {
         $statement = $this->db->query($this->from(self::TABLE, 'id')->where('p.id = 1')->order('id'));
