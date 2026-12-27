@@ -756,6 +756,28 @@ class SelectTest extends OracleTestCase
     /**
      * Texts up to 8,000 letters come together with the other values, longer ones as CLOB. The result is the same.
      */
+    /**
+     * The list of products in the admin can be sorted by the description
+     */
+    public function testSortedByTheNameOfALongText(): void
+    {
+        $this->db->delete(self::TABLE);
+        foreach (['b', null, 'A', str_repeat('c', 9000), 'a'] as $i => $text) {
+            $this->db->insert(self::TABLE, ['id' => $i + 1, 'sku' => "t$i", 'body' => $text]);
+        }
+        $ids = fn ($column, string $way) => array_column($this->db->fetchAll(
+            $this->from(self::TABLE, ['id', 'text' => $column])->order("text $way")
+        ), 'id');
+        $value = new \Zend_Db_Expr("CASE WHEN p.id > 0 THEN p.body ELSE p.body END");
+        foreach (['body', $value] as $column) {
+            $this->assertSame(['2', '3', '5', '1', '4'], $ids($column, 'ASC'));
+            $this->assertSame(['4', '1', '3', '5', '2'], $ids($column, 'DESC'));
+        }
+        // A number that is made of a long text stays a number
+        $length = $this->from(self::TABLE, ['id', 'text' => 'body', 'size' => new \Zend_Db_Expr('LENGTH(p.body)')]);
+        $this->assertSame('4', array_column($this->db->fetchAll($length->order(['size DESC', 'text ASC'])), 'id')[0]);
+    }
+
     public function testTextsOfAnyLengthAreReadWhole(): void
     {
         $texts = [

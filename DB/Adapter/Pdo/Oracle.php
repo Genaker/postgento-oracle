@@ -1205,7 +1205,12 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
      */
     public function dropTable($tableName, $schemaName = null)
     {
-        $this->remove($tableName);
+        if ($this->transactionLevel > 0 && $this->isTemporary($tableName)) {
+            // The open transaction can have rows in it
+            $this->dropTemporaryTable($tableName);
+        } else {
+            $this->remove($tableName);
+        }
         $this->getSchemaListener()->dropTable($tableName);
         return true;
     }
@@ -1228,7 +1233,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         try {
             $this->ddl($drop);
         } catch (\Exception $e) {
-            if ($this->exceptionMapper->code($e) !== ExceptionMapper::TEMPORARY_TABLE_IN_USE) {
+            if ($this->exceptionMapper->code($e) !== ExceptionMapper::TEMPORARY_TABLE_IN_USE || $this->transactionLevel > 0) {
                 throw $e;
             }
             // Oracle drops a temporary table only when this connection has no rows in it.
@@ -1246,7 +1251,14 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
      */
     public function truncateTable($tableName, $schemaName = null)
     {
-        $this->ddl('truncate table ' . $this->table($tableName));
+        $key = strtoupper($this->bareName($tableName));
+        if ($this->transactionLevel > 0 && (isset($this->heldTemporary[$key]) || $this->isTemporary($tableName))) {
+            // Changes of tables have a transaction of their own. Oracle refuses this one when the open transaction has
+            // rows in the table, but only after it has emptied a part of the table and its indexes.
+            $this->_connection->exec('delete from ' . $this->table($tableName));
+        } else {
+            $this->ddl('truncate table ' . $this->table($tableName));
+        }
         $sequence = $this->identity($this->bareName($tableName))['SEQUENCE'] ?? null;
         if ($sequence !== null) {
             $this->sequences->restart($this->_connection, $sequence);

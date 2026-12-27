@@ -247,6 +247,26 @@ class TableTest extends OracleTestCase
     /**
      * An indexer makes and drops the same table for each part of the products, Oracle keeps it empty in between
      */
+    public function testATemporaryTableIsEmptiedInATransaction(): void
+    {
+        $this->createProducts();
+        $this->db->createTemporaryTableLike('oc_emptied', self::TABLE);
+        $this->db->beginTransaction();
+        $this->db->insert('oc_emptied', ['sku' => 'A']);
+        $this->db->insert(self::TABLE, ['sku' => 'kept open']);
+        $this->db->truncateTable('oc_emptied');
+        $this->assertSame([], $this->db->fetchCol('select "sku" from "oc_emptied"'));
+        // Dropped by the method for all tables, and made again
+        $this->db->insert('oc_emptied', ['sku' => 'B']);
+        $this->db->dropTable('oc_emptied');
+        $this->assertFalse($this->db->isTableExists('oc_emptied'));
+        $this->db->createTemporaryTableLike('oc_emptied', self::TABLE);
+        $this->assertSame([], $this->db->fetchCol('select "sku" from "oc_emptied"'));
+        $this->db->rollBack();
+        $this->assertSame([], $this->db->fetchCol($this->db->select()->from(self::TABLE, 'sku')->where('sku = ?', 'kept open')));
+        $this->db->dropTemporaryTable('oc_emptied');
+    }
+
     public function testATemporaryTableIsReused(): void
     {
         $this->createProducts();

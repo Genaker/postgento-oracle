@@ -52,9 +52,16 @@ class LongTexts
         $end = 0;
         $clauses = [''];
         $before = '';
+        $isLong = false;
+        $aliases = [];
         foreach ($matches[0] as $i => [$token, $offset]) {
             $word = strtolower($token);
             $after = strtolower($matches[0][$i + 1][0] ?? '');
+            if ($token === ',' && count($clauses) === 1) {
+                $isLong = false;
+            } elseif ($before === 'as' && $isLong && !$isUnique && $clauses === ['select']) {
+                $aliases[trim($word, '"`')] = true;
+            }
             if ($token === '(') {
                 $clauses[] = end($clauses);
             } elseif ($token === ')' && count($clauses) > 1) {
@@ -66,6 +73,7 @@ class LongTexts
                 && $this->columnKinds->of($token, $kinds) === ColumnKinds::LONG_TEXT
                 && !preg_match('/\b(?:to_char|dbms_lob\.substr)\($/', substr($sql, max(0, $offset - 20), min(20, $offset)))
             ) {
+                $isLong = $isLong || in_array($before, ['select', ',', 'then', 'else'], true);
                 $text = $this->text($token, end($clauses), $isUnique);
                 if ($text !== $token && in_array($before, ['select', 'distinct', ','], true)
                     && end($clauses) === 'select' && in_array($after, [',', 'from'], true)
@@ -75,6 +83,10 @@ class LongTexts
                     $text .= ' AS "' . trim(end($parts), " \"`\n") . '"';
                 }
                 $result .= substr($sql, $end, $offset - $end) . $text;
+                $end = $offset + strlen($token);
+            } elseif ($clauses === ['order'] && isset($aliases[trim($word, '"`')])) {
+                // Sorted by the name that the long text has in the result
+                $result .= substr($sql, $end, $offset - $end) . $this->text($token, 'order', false);
                 $end = $offset + strlen($token);
             }
             $before = $word;
