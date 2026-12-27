@@ -205,6 +205,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         if (preg_match('/^\s*(?:select|insert|update|delete)\b.*;\s*$/is', $sql)) {
             $sql = rtrim($sql, "; \n\r\t");
         }
+        $sql = $this->longLists->inQuery($sql);
         if (stripos($sql, 'timestampdiff') !== false) {
             // Oracle has it too, but counts a started day as a whole one
             $sql = $this->mysqlFunctions->translate($sql);

@@ -52,4 +52,19 @@ class LongLists
             $selects
         ));
     }
+
+    /**
+     * Do the same with lists that Magento wrote into the query itself. Texts in quotes stay as they are.
+     */
+    public function inQuery(string $sql): string
+    {
+        if (strlen($sql) < 2 * self::LONG || !preg_match('/\bIN\s*\(\s*\d/i', $sql)) {
+            return $sql;
+        }
+        return preg_replace_callback(
+            "/'[^']*+'(*SKIP)(*FAIL)|\bIN\s*\(\s*(?<list>\d{1,18}(?:\s*,\s*\d{1,18}){" . self::LONG . ",}+)\s*\)/i",
+            fn (array $match): string => 'IN (' . $this->select('IN (?)', array_map('intval', explode(',', $match['list']))) . ')',
+            $sql
+        ) ?? $sql;
+    }
 }
