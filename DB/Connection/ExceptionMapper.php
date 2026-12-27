@@ -65,6 +65,9 @@ class ExceptionMapper
 
     public const TEMPORARY_TABLE_IN_USE = 14452;
 
+    /** Another transaction, here the one around it, has changed the table */
+    public const USED_BY_TRANSACTION = [54, 60];
+
     /** A foreign key to a column with a unique index: Oracle wants a unique constraint too */
     public const NO_REFERENCED_KEY = 2270;
 

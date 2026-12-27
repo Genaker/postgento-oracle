@@ -172,6 +172,46 @@ class TableTest extends OracleTestCase
         );
     }
 
+    /**
+     * Magento makes tables for a new store while the store is being saved
+     */
+    public function testNewTablesLeaveTheTransactionOpen(): void
+    {
+        $this->createProducts();
+        $this->createPrices();
+        $this->db->beginTransaction();
+        $this->db->insert(self::TABLE, ['sku' => 'only here']);
+        $table = $this->db->newTable('oc_new')
+            ->addColumn('id', Table::TYPE_INTEGER, null, ['identity' => true, 'primary' => true, 'nullable' => false])
+            ->addColumn('note', Table::TYPE_TEXT, 20, ['default' => "a'b"])
+            ->addIndex('IDX_NOTE', ['note']);
+        $this->db->createTable($table);
+        $this->db->createTableLike('oc_like', self::PRICE);
+        $this->db->insert('oc_new', ['id' => 5]);
+        $this->db->dropTable('oc_like');
+        $this->db->rollBack();
+
+        $this->assertTrue($this->db->isTableExists('oc_new'));
+        $this->assertFalse($this->db->isTableExists('oc_like'));
+        $this->assertSame('0', $this->db->fetchOne('select count(*) from oc_new'));
+        $this->assertSame('0', $this->db->fetchOne($this->from(self::TABLE, ['count(*)'])));
+    }
+
+    /**
+     * A table that the transaction has changed cannot be changed from outside. Then the transaction ends, as in MySQL.
+     */
+    public function testAChangedTableInATransaction(): void
+    {
+        $this->createProducts();
+        $this->db->beginTransaction();
+        $this->db->insert(self::TABLE, ['sku' => 'a']);
+        $this->db->addColumn(self::TABLE, 'more', ['type' => Table::TYPE_INTEGER, 'comment' => 'More']);
+        $this->db->commit();
+
+        $this->assertTrue($this->db->tableColumnExists(self::TABLE, 'more'));
+        $this->assertSame(['a'], $this->db->fetchCol($this->from(self::TABLE, 'sku')));
+    }
+
     public function testTriggerOfAChangelog(): void
     {
         $this->createProducts();

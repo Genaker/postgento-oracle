@@ -12,6 +12,9 @@ use Magento\Framework\DB\Select;
  */
 class OracleSelect extends Select
 {
+    /** Something in brackets, a function around everything, or CASE */
+    private const EXPRESSION = '/^\s*(?:\w*\s*(\((?:[^()\']|\'(?:[^\']|\'\')*\'|(?1))*\))|case\s.*\send)(?:\s+(?:asc|desc))?\s*$/is';
+
     /**
      * @inheritDoc
      */
@@ -45,6 +48,30 @@ class OracleSelect extends Select
             . ($offset ? " OFFSET $offset ROWS" : '')
             . ($count ? " FETCH NEXT $count ROWS ONLY" : '')
             . ($isForUpdate ? ' FOR UPDATE' : '');
+    }
+
+    /**
+     * An expression can be a text. Magento knows it only by a function without other brackets inside, as IF(...).
+     *
+     * @inheritDoc
+     */
+    public function group($spec)
+    {
+        return parent::group(array_map(
+            static fn ($item) => is_string($item) && preg_match(self::EXPRESSION, $item) ? new \Zend_Db_Expr($item) : $item,
+            is_array($spec) ? $spec : [$spec]
+        ));
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function order($spec)
+    {
+        return parent::order(array_map(
+            static fn ($item) => is_string($item) && preg_match(self::EXPRESSION, $item) ? new \Zend_Db_Expr($item) : $item,
+            is_array($spec) ? $spec : [$spec]
+        ));
     }
 
     /**

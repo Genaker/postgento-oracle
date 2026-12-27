@@ -27,7 +27,7 @@ class DistinctOrder
             return null;
         }
         $adapter = $select->getConnection();
-        $names = $known = [];
+        $names = $known = $aliases = [];
         $columns = $this->columns($select);
         foreach ($columns as [$table, $column, $alias]) {
             $name = $alias ?? $column;
@@ -37,6 +37,9 @@ class DistinctOrder
             $names[] = $name = $adapter->quoteIdentifier([$name]);
             $sql = is_string($column) ? $adapter->quoteIdentifier($table ? [$table, $column] : [$column]) : (string) $column;
             $known[$this->plain($name)] = $known[$this->plain($sql)] = $name;
+            if ($alias !== null && $this->plain($alias) !== $this->plain($sql)) {
+                $aliases[$this->plain($alias)] = $sql;
+            }
         }
         $outer = [];
         $isChanged = false;
@@ -48,7 +51,7 @@ class DistinctOrder
             }
             $name = $known[$this->plain($sql)] ?? null;
             if ($name === null) {
-                $columns[] = [null, new \Zend_Db_Expr($sql), self::SORT . $position];
+                $columns[] = [null, new \Zend_Db_Expr($this->withoutAliases($sql, $aliases)), self::SORT . $position];
                 $name = 'MIN(' . $adapter->quoteIdentifier([self::SORT . $position]) . ')';
                 $isChanged = true;
             }
@@ -63,6 +66,19 @@ class DistinctOrder
         $names = implode(', ', $names);
         return "SELECT $names FROM (" . $inner->assembleAsIs() . ") \"rows_to_sort\" GROUP BY $names ORDER BY "
             . implode(', ', $outer);
+    }
+
+    /**
+     * Put the expressions of the result in place of their names: the inner select does not know the names yet
+     */
+    private function withoutAliases(string $sql, array $aliases): string
+    {
+        return (string) preg_replace_callback(
+            '/\'(?:[^\']|\'\')*\'(*SKIP)(*F)|(?<![\w.":`])["`]?([a-z_]\w*)["`]?(?![\w"`]|\s*[.(])/i',
+            static fn (array $match): string => isset($aliases[strtolower($match[1])])
+                ? '(' . $aliases[strtolower($match[1])] . ')' : $match[0],
+            $sql
+        );
     }
 
     /**

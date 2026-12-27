@@ -178,6 +178,7 @@ class Oracle extends \Zend_Db_Statement_Pdo
                 'NUMBER' => $this->number((string) $value, $scale),
                 'RAW' => $this->binary(hex2bin($value)),
                 'BLOB' => $this->binary($value),
+                'DATE' => substr($value, 0, 10),
                 default => EmptyText::fromDatabase($value),
             };
         }

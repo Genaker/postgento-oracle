@@ -273,6 +273,28 @@ class WriteTest extends OracleTestCase
         );
     }
 
+    public function testWrittenRowsAreRememberedOnce(): void
+    {
+        $this->db->insert(self::TABLE, ['sku' => 'before']);
+        $this->db->rememberWritten(true);
+        $this->db->insert(self::TABLE, ['sku' => 'a']);
+        $this->db->insertMultiple(self::TABLE, [['sku' => 'b', 'id' => 70], ['sku' => 'c', 'id' => 71]]);
+        $this->db->insertMultiple(self::TABLE, [['sku' => 'd']]);
+        $price = ['product_id' => 1, 'group_id' => 1, 'value' => 7, 'note' => 'x'];
+        $this->db->insertOnDuplicate(self::PRICE, $price, ['value']);
+        $this->db->insertOnDuplicate(self::TABLE, ['name' => 'no key'], ['name']);
+
+        $this->assertSame([
+            [[['sku' => 'a', 'id' => null]], self::TABLE],
+            [[['sku' => 'b', 'id' => 70], ['sku' => 'c', 'id' => 71]], self::TABLE],
+            [[['sku' => 'd', 'id' => null]], self::TABLE],
+            [[$price], self::PRICE],
+            [[['name' => 'no key', 'id' => null]], self::TABLE],
+        ], $this->db->rememberWritten(false));
+        $this->db->insert(self::TABLE, ['sku' => 'after']);
+        $this->assertSame([], $this->db->rememberWritten(false));
+    }
+
     public function testNullFromASelectBecomesZeroOrAnEmptyText(): void
     {
         $this->db->createTable(

@@ -170,6 +170,66 @@ class SelectTest extends OracleTestCase
         $this->assertSame('2', $this->db->fetchOne($this->db->select()->from((clone $select)->order('p.id'), 'COUNT(*)')));
     }
 
+    public function testDistinctSortedByAnExpressionWithNamesOfTheResult(): void
+    {
+        $select = $this->from(self::TABLE, ['name', 'cost' => 'price', 'twice' => new \Zend_Db_Expr('p.id * 2')])->distinct()
+            ->where('id < 4')->order(new \Zend_Db_Expr('(LEAST(twice, COALESCE((cost), twice)) * p.store_id) desc'))
+            ->order('twice DESC');
+
+        $this->assertSame(['6', '4', '2'], array_column($this->db->fetchAll($select), 'twice'));
+    }
+
+    public function testExpressionsAsTextInGroupsAndInTheSorting(): void
+    {
+        $range = (string) $this->db->getConcatSql([$this->db->getDateFormatSql('created_at', '%Y'), $this->db->quote('-00')]);
+        $select = $this->from(self::TABLE, ['n' => 'COUNT(p.id)', 'range' => $range])->group($range)->order('range', 'ASC');
+        $this->assertSame([['n' => '6', 'range' => gmdate('Y') . '-00']], $this->db->fetchAll($select));
+
+        $range = (string) $this->db->getDateFormatSql($this->db->getDateAddSql('p.created_at', 0, 'HOUR'), '%Y');
+        $this->assertSame([gmdate('Y')], $this->db->fetchCol($this->from(self::TABLE, ['range' => $range])->group($range)));
+
+        $first = (string) $this->db->getCheckSql('p.id > 4', '0', 'p.id');
+        $this->assertSame(['5', '6', '1'], $this->db->fetchCol($this->from(self::TABLE, 'id')->order([$first . ' asc', 'id'])->limit(3)));
+    }
+
+    public function testDecimalsAndDatesAsText(): void
+    {
+        $this->db->update(self::TABLE, ['price' => 10, 'day' => '2026-12-26', 'body' => 'long'], 'id = 1');
+        $this->db->update(self::TABLE, ['price' => -0.5], 'id = 2');
+        $text = fn (string $table, string $column, string $where) => $this->db->select()
+            ->from(['t' => $table], ['v' => $this->db->castToText('t.' . $column)])->where($where);
+        $this->db->insert(self::PRICE, ['product_id' => 1, 'group_id' => 1, 'value' => 7, 'note' => 'x']);
+        $parts = [
+            $text(self::TABLE, 'price', 'id < 3'), $text(self::PRICE, 'value', 'product_id = 1'),
+            $text(self::TABLE, 'day', 'id = 1'), $text(self::TABLE, 'id', 'id = 1'),
+        ];
+
+        $values = $this->db->fetchCol($this->db->select()->union($parts, 'UNION ALL'));
+        sort($values, SORT_STRING);
+        $this->assertSame(['-0.5000', '1', '10.0000', '2026-12-26', '7.00'], $values);
+
+        $this->db->update(self::TABLE, ['body' => str_repeat('a', 40000)], 'id = 1');
+        $parts[] = $text(self::TABLE, 'body', 'id = 1');
+        $values = $this->db->fetchCol($this->db->select()->union($parts, 'UNION ALL'));
+        $this->assertContains('10.0000', $values);
+        $this->assertContains(str_repeat('a', 40000), $values);
+    }
+
+    public function testADateIsComparedWithATime(): void
+    {
+        $this->db->update(self::TABLE, ['day' => '2026-12-26'], 'id = 1');
+        $ids = fn (string $where, string $day): array
+            => $this->db->fetchCol($this->from(self::TABLE, 'id')->where($where), ['day' => $day]);
+
+        $this->assertSame(['1'], $ids('day = :day', '2026-12-26'));
+        $this->assertSame(['1'], $ids('day = :day', '2026-12-26 00:00:00'));
+        $this->assertSame(['1'], $ids(':day BETWEEN day AND day', '2026-12-26 00:00:00'));
+        $this->assertSame(['1'], $ids('day < :day', '2026-12-26 00:00:01'));
+        $this->assertSame('2026-12-26', $this->db->fetchOne($this->from(self::TABLE, 'day')->where('id = 1')));
+        $day = $this->db->getDatePartSql('created_at');
+        $this->assertSame(gmdate('Y-m-d'), $this->db->fetchOne($this->from(self::TABLE, ['d' => $day])->where('id = 1')));
+    }
+
     public function testRowsInALoop(): void
     {
         $this->db->update(self::TABLE, ['body' => new \Zend_Db_Expr("'text ' || id")]);
@@ -404,6 +464,12 @@ class SelectTest extends OracleTestCase
         $this->assertSame(['1', '2'], $ids('uuid IN (?)', ['5a12-c1', 'b8, e2']));
         $this->assertSame(['3'], $ids('uuid NOT IN (?)', ['5a12-c1', 'b8, e2']));
         $this->assertSame('2', $this->db->fetchOne('SELECT id FROM oc_binary WHERE uuid = :uuid', ['uuid' => 'b8, e2']));
+
+        $insert = 'INSERT INTO oc_binary (`id`, `uuid`) VALUES ';
+        $this->db->query($insert . '(:id, :uuid);', ['id' => 4, 'uuid' => 'abcd']);
+        $this->db->query($insert . "(5, 'uuid-5')");
+        $this->db->query($insert . '(?, ?)', [6, null]);
+        $this->assertSame(['abcd', 'uuid-5', null], $this->db->fetchCol($this->from('oc_binary', 'uuid')->where('id > 3')->order('id')));
 
         $this->db->update('oc_binary', ['uuid' => 'new'], ['uuid = ?' => 'b8, e2']);
         $this->assertSame(1, $this->db->delete('oc_binary', ['uuid = ?' => 'new']));

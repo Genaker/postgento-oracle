@@ -68,7 +68,10 @@ class Sequences
      */
     public function restart(\PDO $connection, string $sequence): void
     {
-        $connection->exec(sprintf('alter sequence %s restart start with 1', Name::quote($sequence)));
+        $connection->exec(sprintf(
+            "declare pragma autonomous_transaction; begin execute immediate 'alter sequence %s restart start with 1'; end;",
+            str_replace("'", "''", Name::quote($sequence))
+        ));
         unset($this->passed[$sequence]);
     }
 }

@@ -24,6 +24,51 @@ class BinaryColumns
     }
 
     /**
+     * Turn the texts that a written INSERT puts into binary columns into binary values
+     *
+     * @param callable $describe Gives the columns of a table, or an empty array
+     */
+    public function insert(string $sql, callable $describe): string
+    {
+        $value = '(?:' . self::VALUE . '|null|-?\d+(?:\.\d+)?)';
+        if ($this->isReading || !preg_match(
+            '/^\s*insert\s+into\s+["`]?(?<table>\w+)["`]?\s*\((?<names>[^()]*)\)\s*values\s*(?<rows>.*)$/is',
+            $sql,
+            $match,
+            PREG_OFFSET_CAPTURE
+        )) {
+            return $sql;
+        }
+        $this->isReading = true;
+        try {
+            $kinds = $this->columnKinds->read('INTO ' . $match['table'][0], $describe);
+        } finally {
+            $this->isReading = false;
+        }
+        $names = explode(',', $match['names'][0]);
+        $binary = array_filter($names, fn (string $name) => $this->columnKinds->of($name, $kinds) === ColumnKinds::BINARY);
+        if (!$binary) {
+            return $sql;
+        }
+        $rows = preg_replace_callback(
+            "/\\(\\s*$value(?:\\s*,\\s*$value)*\\s*\\)/i",
+            static function (array $row) use ($binary, $value): string {
+                $position = 0;
+                return (string) preg_replace_callback(
+                    "/$value/i",
+                    static function (array $item) use ($binary, &$position): string {
+                        return isset($binary[$position++]) && strtolower($item[0]) !== 'null'
+                            ? "utl_raw.cast_to_raw($item[0])" : $item[0];
+                    },
+                    $row[0]
+                );
+            },
+            $match['rows'][0]
+        );
+        return substr($sql, 0, $match['rows'][1]) . $rows;
+    }
+
+    /**
      * Turn the texts that are compared with binary columns into binary values
      *
      * @param callable $describe Gives the columns of a table, or an empty array

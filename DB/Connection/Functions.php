@@ -37,7 +37,9 @@ class Functions
     public function createAll(\PDO $connection): void
     {
         foreach (self::SOURCES as $name => $source) {
-            $connection->exec("create or replace function $name$source");
+            // In its own transaction, so that the open one goes on
+            $sql = str_replace("'", "''", "create or replace function $name$source");
+            $connection->exec("declare pragma autonomous_transaction; begin execute immediate '$sql'; end;");
         }
         $errors = $connection->query(
             "select name || ': ' || text from user_errors where type = 'FUNCTION' and text like 'PLS-%'"

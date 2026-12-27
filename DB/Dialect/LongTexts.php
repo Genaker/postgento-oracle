@@ -148,7 +148,7 @@ class LongTexts
     public function widen(string $sql, callable $describe): string
     {
         return (string) preg_replace_callback(
-            '/\bTO_CHAR\((["`]?(\w+)["`]?\.["`]?\w+["`]?)\)/',
+            '/\bTO_CHAR\((["`]?(\w+)["`]?\.["`]?\w+["`]?)(,\s*\'[^\']*\')?\)/',
             function (array $match) use ($sql, $describe): string {
                 [$name, $offset] = $match[1];
                 // The parts of a UNION have the same alias for different tables
@@ -159,7 +159,7 @@ class LongTexts
                 return match ($this->columnKinds->of($name, $this->columnKinds->read($table[0], $describe))) {
                     ColumnKinds::LONG_TEXT => $name,
                     ColumnKinds::TEXT => "to_clob($name collate using_nls_comp)",
-                    default => "to_clob(to_char($name))",
+                    default => "to_clob(to_char($name" . ($match[3][0] ?? '') . "))",
                 };
             },
             $sql,

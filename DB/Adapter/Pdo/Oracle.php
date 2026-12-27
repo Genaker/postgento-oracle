@@ -11,6 +11,7 @@ use Genaker\OracleCompat\DB\Connection\ExceptionMapper;
 use Genaker\OracleCompat\DB\Connection\Functions;
 use Genaker\OracleCompat\DB\Connection\Sequences;
 use Genaker\OracleCompat\DB\Dialect\BinaryColumns;
+use Genaker\OracleCompat\DB\Dialect\ColumnsAsText;
 use Genaker\OracleCompat\DB\Dialect\AggregateWithSelect;
 use Genaker\OracleCompat\DB\Dialect\ColumnType;
 use Genaker\OracleCompat\DB\Dialect\EmptyText;
@@ -61,6 +62,9 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
     private ?string $lastId = null;
     /** @var string|null The table of the latest INSERT */
     private ?string $lastTable = null;
+    /** @var array|null Written rows, null if nobody wants them */
+    private ?array $written = null;
+
     private bool $isOwnWrite = false;
     /** Changes of temporary tables run in a transaction of their own */
     private bool $isTransactionKept = false;
@@ -92,6 +96,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         private readonly MixedComparison $mixedComparison,
         private readonly LongTexts $longTexts,
         private readonly BinaryColumns $binaryColumns,
+        private readonly ColumnsAsText $columnsAsText,
         private readonly MysqlFunctions $mysqlFunctions,
         private readonly AggregateWithSelect $aggregateWithSelect,
         array $config = []
@@ -192,7 +197,11 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
             $sql = $this->mysqlFunctions->translate($sql);
         }
         $sql = $this->longTexts->ignoreCase($sql, $this->describeTable(...));
+        if (!$this->isOwnWrite) {
+            $sql = $this->binaryColumns->insert($sql, $this->describeTable(...));
+        }
         $sql = $this->binaryColumns->compare($sql, $this->describeTable(...));
+        $sql = $this->columnsAsText->asInMysql($sql, $this->describeTable(...));
         [$statement, $values, $names] = $this->sqlText->prepare($sql, $bind);
         $isOwnWrite = $this->isOwnWrite;
         $this->isOwnWrite = false;
@@ -347,13 +356,18 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         $this->_connect();
         [$sql] = $this->sqlText->prepare($sql);
         $sql = str_replace(MysqlStatements::ORIGINAL, '/*MAGENTO ' . $original . ' MAGENTO*/', $sql);
-        if ($this->isTransactionKept) {
-            $sql = $this->tableSql->inOwnTransaction($sql);
-        }
+        $isInTransaction = $this->transactionLevel > 0;
         $this->logger->startTimer();
         try {
-            $this->_connection->exec($sql);
+            $this->_connection->exec($isInTransaction ? $this->tableSql->inOwnTransaction($sql) : $sql);
         } catch (\PDOException $e) {
+            if ($isInTransaction && !$this->isTransactionKept
+                && in_array($this->exceptionMapper->code($e), ExceptionMapper::USED_BY_TRANSACTION, true)
+            ) {
+                // The open transaction has changed this table. It ends here, as in MySQL.
+                $this->_connection->exec($sql);
+                return;
+            }
             throw $this->exceptionMapper->map(
                 new \Zend_Db_Statement_Exception($e->getMessage() . ', query was: ' . $sql, (int) $e->getCode(), $e)
             );
@@ -1636,6 +1650,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
     public function insert($table, array $bind)
     {
         $table = $this->bareName($table);
+        $this->keepWritten($table, [$bind]);
         $describe = $this->describeTable($table);
         $row = $this->bindCoercer->coerce($describe, $bind);
         $identity = $this->identity($table);
@@ -1692,6 +1707,33 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
     }
 
     /**
+     * Start to remember the rows that are written, or stop and get them. The generator of test data repeats them.
+     *
+     * @return array<int, array{array[], string}> Rows and the table
+     */
+    public function rememberWritten(bool $isWanted): array
+    {
+        $written = $this->written ?? [];
+        $this->written = $isWanted ? [] : null;
+        return $written;
+    }
+
+    /**
+     * Remember rows, with an empty id if they have none
+     */
+    private function keepWritten(string $table, array $rows): void
+    {
+        if ($this->written === null) {
+            return;
+        }
+        $id = $this->identity($table)['COLUMN_NAME'] ?? null;
+        $this->written[] = [
+            array_values(array_map(static fn (array $row) => $row && $id !== null ? $row + [$id => null] : $row, $rows)),
+            $table,
+        ];
+    }
+
+    /**
      * Run a statement that was built here, which keeps the ids right by itself
      */
     private function write(string $sql, array $bind): int
@@ -1728,6 +1770,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
             return $this->insert($table, $row);
         }
         $table = $this->bareName($table);
+        $this->keepWritten($table, $data);
         $describe = $this->describeTable($table);
         $rows = $this->equalRows($describe, $data);
         [$rows, $given, $first] = $this->withIds($table, $rows);
@@ -1861,6 +1904,7 @@ class Oracle extends \Zend_Db_Adapter_Pdo_Oci implements AdapterInterface, SqlDi
         if (!$keys) {
             return $this->insertMultiple($table, $rows);
         }
+        $this->keepWritten($table, $data);
         $count = 0;
         foreach ($this->withoutRepeatedKeys($rows, $keys) as $part) {
             [$source, $bind] = $this->rowsSql->source($describe, $columns, $part);

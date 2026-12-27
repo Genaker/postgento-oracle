@@ -10,7 +10,8 @@ namespace Genaker\OracleCompat\DB\Connection;
 class ConnectionFactory
 {
     /** Dates are read and written as in MySQL, and all times are in UTC */
-    private const SESSION = "alter session set nls_date_format='YYYY-MM-DD'"
+    /** Dates have the time too, so that they can be compared with a text that has it. It is left out when they are read. */
+    private const SESSION = "alter session set nls_date_format='YYYY-MM-DD HH24:MI:SS'"
         . " nls_timestamp_format='YYYY-MM-DD HH24:MI:SS' nls_timestamp_tz_format='YYYY-MM-DD HH24:MI:SS'"
         . " nls_numeric_characters='.,' time_zone='UTC'";
 
