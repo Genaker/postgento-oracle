@@ -13,14 +13,19 @@ use Magento\Framework\DB\Adapter\AdapterInterface;
  */
 class SchemaIntrospector
 {
-    /** "%s" is the condition for one table, or nothing for all of them */
+    /**
+     * "%s" is the condition for one table, or nothing for all of them
+     *
+     * The name of the annotation is an expression, so that Oracle finds annotations by their table. By the name it would
+     * read those of all tables, three times slower.
+     */
     private const COLUMNS = <<<'SQL'
         select c.table_name, c.column_name, c.data_type, c.data_default_vc, c.nullable, c.column_id, c.data_precision,
             c.data_scale, case when c.data_type = 'RAW' then c.data_length else c.char_length end chars,
             a.annotation_value annotation
         from user_tab_cols c
         left join user_annotations_usage a on a.object_name = c.table_name and a.column_name = c.column_name
-            and a.object_type = 'TABLE' and a.annotation_name = 'MAGENTO'
+            and a.object_type = 'TABLE' and lower(a.annotation_name) = 'magento'
         where c.hidden_column = 'NO' %s
         order by c.table_name, c.column_id
         SQL;
