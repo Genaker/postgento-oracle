@@ -120,6 +120,16 @@ the count and the first 20 products, PHP included. All returned the same product
 Medians of several rounds on 27 December 2026, on one computer: MySQL with 1 GB of cache, Oracle AI Database 26ai Free in
 Docker with 1.5 GB of memory and 2 processors.
 
+The search of the order list, 300,000 orders:
+
+| Search | MySQL 8.4 | Oracle |
+|---|---|---|
+| Part of an e-mail, one order found | 795 | 512 |
+| Part of a surname, 2,500 to 12,500 orders found | 299 | 140 |
+| Nothing found | 823 | 510 |
+| Number of an order | 1 | 4 |
+| Filter by the name of the customer | 114 | 185 |
+
 MySQL is faster in other places. Rebuilding the price index took 23 to 28 seconds on MySQL and 31 on Oracle, and lists in the
 order of ids take 1 to 2 ms on MySQL and 2 to 4 on Oracle.
 
