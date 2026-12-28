@@ -8,8 +8,13 @@ in `env.php`, this module works; other databases are not touched.
 It is part of [PostGento](https://github.com/Genaker/postgento), Magento on PostgreSQL. The adapter for PostgreSQL, which is ready
 for use, is [postgento-compatibility](https://github.com/Genaker/postgento-compatibility).
 
-**State: in development, not for real shops yet.** `setup:install` runs to its end, and the shop works with Magento's sample data: storefront,
-cart, orders, admin, reports, import and export. Magento's own integration tests are the current step.
+**State: ready for projects.** The shop works with Magento's sample data: installation, storefront, cart, orders, admin, reports,
+import and export. Magento's own integration tests run on Oracle for every change: about 8,500 tests, 18 fail for
+known reasons, listed [here](https://github.com/Genaker/postgento/blob/main/.github/postgres/known-failures.txt) and
+[here](.github/oracle/known-failures.txt).
+
+Start a project with a copy of your shop on your edition of Oracle. The tests run on Oracle AI Database 26ai Free; other
+editions, Real Application Clusters and long load with many customers are not tested yet.
 
 | Step | State |
 |---|---|
@@ -18,7 +23,7 @@ cart, orders, admin, reports, import and export. Magento's own integration tests
 | `setup:install`, `setup:upgrade` (declarative schema) | done, no differences to `db_schema.xml` in 360 tables |
 | Indexers, catalog, cart, orders, admin | done with 2,046 products of the sample data |
 | Moving a MySQL store, `oracle:migrate` | done, see [below](#move-a-mysql-store-to-oracle) |
-| Magento's integration tests | in progress, they run on GitHub Actions |
+| Magento's integration tests | done, they run on GitHub Actions for every change |
 
 ## How it works
 
