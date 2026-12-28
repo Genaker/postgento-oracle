@@ -99,7 +99,29 @@ version of Magento.
 ### Optional: the JSON index
 
 [Genaker_OracleJsonIndex](https://github.com/Genaker/postgento-oracle-json-index) keeps the attributes of a product in one
-JSON document. With 124,914 products the admin sorts them by name in 2.4 ms and not in 112.
+JSON document. The next table shows what it gives.
+
+## Speed next to MySQL
+
+The same shop with 124,914 products on both. The time of a whole Magento product collection in the admin, in milliseconds:
+the count and the first 20 products, PHP included. All returned the same products in the same order.
+
+| List | MySQL 8.4 | Oracle | Oracle with the JSON index |
+|---|---|---|---|
+| Sorted by name | 536 | 114 | 8 |
+| Sorted by price | 476 | 72 | 8 |
+| Price range, sorted by name | 790 | 88 | 18 |
+| Status and visibility, sorted by name | 1,836 | 269 | 43 |
+| Price, color and status, sorted by name | 920 | 239 | 56 |
+| Exact URL key | 385 | 89 | 91 |
+| Part of the name | 454 | 246 | 250 |
+| One color, sorted by price | 60 | 39 | 40 |
+
+Medians of several rounds on 27 December 2026, on one computer: MySQL with 1 GB of cache, Oracle AI Database 26ai Free in
+Docker with 1.5 GB of memory and 2 processors.
+
+MySQL is faster in other places. Rebuilding the price index took 23 to 28 seconds on MySQL and 31 on Oracle, and lists in the
+order of ids take 1 to 2 ms on MySQL and 2 to 4 on Oracle.
 
 ## Move a MySQL store to Oracle
 
