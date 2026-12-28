@@ -8,7 +8,7 @@ in `env.php`, this module works; other databases are not touched.
 It is part of [PostGento](https://github.com/Genaker/postgento), Magento on PostgreSQL. The adapter for PostgreSQL, which is ready
 for use, is [postgento-compatibility](https://github.com/Genaker/postgento-compatibility).
 
-**State: ready for projects.** The shop works with Magento's sample data: installation, storefront, cart, orders, admin, reports,
+**State: ready for enterprise projects.** The shop works with Magento's sample data: installation, storefront, cart, orders, admin, reports,
 import and export. Magento's own integration tests run on Oracle for every change: about 8,500 tests, 18 fail for
 known reasons, listed [here](https://github.com/Genaker/postgento/blob/main/.github/postgres/known-failures.txt) and
 [here](.github/oracle/known-failures.txt).
